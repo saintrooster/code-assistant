@@ -58,17 +58,17 @@ flowchart LR
 
 ## Extracting archives and uploads
 
-Extraction streams entries and checks each one before writing anything.
+Extraction streams entries and checks each one before keeping its content.
 
 | Check | Rule |
 | --- | --- |
-| Path | Normalize the path. Reject absolute paths, `..` segments, drive letters, and NUL bytes. The resolved path must stay inside the job's scratch directory. |
+| Path | Normalize the path. Reject the whole archive for absolute paths, `..` segments, drive letters, and NUL bytes. |
 | Entry type | Only regular files. Symlinks, hard links, devices, and FIFOs are skipped. |
 | Expanded size | 1 MB per file and 50 MB of kept text in total. Expansion stops at 200 MB in total, which defeats decompression bombs. |
 | Entry count | At most 20,000 entries read, and 5,000 files kept. |
 | Compression ratio | An entry that expands more than 100 times its compressed size is rejected. |
 | Uploads | Allowed extensions only. Zip uploads go through the same checks. Files must decode as UTF-8. |
-| Scratch directory | One per job, deleted when the job ends, whether it succeeded or failed. |
+| No scratch directory | Entries are read into memory and never written to disk. Kept files are at most 1 MB each and 50 MB in total, so memory use is bounded. |
 
 ## Worker isolation
 

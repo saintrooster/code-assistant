@@ -58,7 +58,7 @@ flowchart TD
 | Stage | Work | Writes |
 | --- | --- | --- |
 | Fetch | For GitHub: resolve the requested ref or default branch to a commit SHA, then download that commit's tarball. For uploads: read the stored bytes. | `Repository.commit_sha` |
-| Extract | Stream entries without writing outside a scratch directory. Enforce the rules in [security.md](security.md). | Nothing persistent |
+| Extract | Stream entries into memory; nothing is written to disk. Enforce the rules in [security.md](security.md). | Nothing persistent |
 | Filter | Drop paths and files that are not useful or are unsafe to index. | Skip counts on `IndexJob` |
 | Redact | Replace recognized secrets with a placeholder. | Redaction count on `IndexJob` and `File` |
 | Store files | Persist decoded text of kept files only. | `File` |
@@ -81,7 +81,7 @@ Dropped:
 
 - `.git`, dependency directories such as `node_modules` and `vendor`, and build output such as `dist`, `build`, and `target`;
 - binaries, images, archives, lockfiles, minified files, and files that do not decode as UTF-8;
-- credential files: `.env` and `.env.*`, `*.pem`, `*.key`, `*.p12`, `id_rsa*`, `credentials*.json`, `.npmrc`, `.pypirc`;
+- credential files: `.env` and `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `credentials*.json`, `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`;
 - files over 1 MB.
 
 If filtering leaves nothing, the source fails with "no indexable files." If the kept text exceeds 50 MB or 5,000 files, the source fails with the limit named. Partial indexing is not offered, because silently missing files would make "where is X" answers wrong.
@@ -99,7 +99,7 @@ The span determines what a citation can point at.
 
 Symbol extraction uses tree-sitter grammars for the three listed languages only. Supporting another language means adding a grammar; the fallback still gives file and line citations.
 
-Chunk size is capped at about 800 tokens. Line numbers are 1-based and refer to the stored `File.text`, which is the redacted text.
+Chunk size is capped at about 800 tokens. Token counts use one shared estimate, `count_tokens`: one token per four characters, rounded up. The prompt budget in answer generation uses the same function. Line numbers are 1-based and refer to the stored `File.text`, which is the redacted text.
 
 ## Repository map
 
@@ -107,8 +107,8 @@ The map gives the model evidence for structure and architecture questions (REQ-0
 
 It is built deterministically from data the worker already has. No model is called.
 
-1. The directory tree of kept files, collapsed below depth 4 and summarized as file counts for large directories.
-2. For each file with symbols, its top-level symbol names, starting with the most-referenced directories.
+1. The directory tree of kept files, collapsed below depth 4 and summarized as file counts for large directories. A directory with more than 20 kept files is shown as a count, and so is anything nested deeper than 4 levels.
+2. For each file with symbols, its top-level symbol names, starting with the largest top-level directories by number of kept files.
 3. The first section of the root README, up to 300 tokens.
 
 The map is truncated to 2,000 tokens. It is stored once per source and included in every prompt as source label `MAP`.
