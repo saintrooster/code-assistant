@@ -1,0 +1,16 @@
+---
+description: Core rules for the AI Codebase Assistant project
+alwaysApply: true
+---
+
+# Project Rules
+
+- Read the relevant project documentation before making architectural or cross-cutting changes.
+- Treat `docs/` as the source of truth for product requirements and architecture.
+- Follow the existing architecture and avoid introducing new patterns without a clear reason.
+- Keep the implementation simple. Do not add libraries, abstractions, agents, or infrastructure unless they solve a current requirement.
+- Before implementing a non-trivial task, briefly state the plan and the files/components that will be affected.
+- Do not modify unrelated files.
+- Preserve existing behavior unless the task explicitly requires changing it.
+- When an architectural decision changes, update the relevant documentation or ADR.
+- Never expose, commit, or read secrets such as `.env` values or API keys.

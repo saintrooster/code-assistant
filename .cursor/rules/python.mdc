@@ -1,0 +1,17 @@
+---
+description: Python engineering conventions
+globs: **/*.py
+alwaysApply: false
+---
+
+# Python Rules
+
+- Use clear, idiomatic Python with type hints.
+- Prefer small functions and simple modules with clear responsibilities.
+- Use Pydantic for structured data validation where appropriate.
+- Use pytest for tests.
+- Use Ruff for linting and formatting.
+- Avoid unnecessary abstractions and premature design patterns.
+- Keep business logic separate from API, infrastructure, and external service code.
+- Handle errors explicitly; do not silently swallow exceptions.
+- Do not hardcode API keys, secrets, paths, or environment-specific configuration.

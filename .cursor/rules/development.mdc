@@ -1,0 +1,24 @@
+---
+description: Development workflow for implementing and reviewing tasks
+alwaysApply: true
+---
+
+# Development Workflow
+
+For non-trivial tasks:
+
+1. Inspect the relevant code and documentation.
+2. Explain the proposed approach briefly.
+3. Implement the smallest reasonable change.
+4. Add or update tests.
+5. Run relevant tests and checks.
+6. Review the result for regressions and unnecessary complexity.
+7. Summarize what changed and what was verified.
+
+Do not implement large features as one uncontrolled change.
+
+Prefer small, testable steps.
+
+When something is unclear, inspect the codebase and documentation first instead of guessing.
+
+Do not claim that something works unless it was actually tested or verified.

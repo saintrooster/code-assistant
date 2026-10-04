@@ -1,0 +1,39 @@
+sequenceDiagram
+  actor User
+  participant API
+  participant DB as PostgreSQL
+  participant Worker
+  participant GitHub
+  participant Embeddings
+
+  User->>API: GitHub URL or documents
+  API->>API: Validate URL shape, owner, quota
+  API->>DB: Insert Repository pending and IndexJob queued
+  API-->>User: pending
+  Worker->>DB: Claim job with SKIP LOCKED, take lease
+  Worker->>DB: Repository indexing, stage fetch
+  alt GitHub source
+    Worker->>GitHub: Resolve ref to commit SHA
+    Worker->>GitHub: Download tarball for SHA
+    GitHub-->>Worker: Archive stream or error
+  else Documentation upload
+    Worker->>DB: Read uploaded bytes
+  end
+  Worker->>Worker: Extract with path, link, size checks
+  Worker->>Worker: Filter files, redact secrets
+  Worker->>DB: Delete rows from earlier attempt
+  Worker->>DB: Insert File rows
+  Worker->>Worker: Parse and chunk
+  Worker->>DB: Insert CodeChunk rows
+  loop Batches
+    Worker->>Embeddings: Embed chunk texts
+    Embeddings-->>Worker: Vectors
+    Worker->>DB: Update embeddings, extend lease
+  end
+  Worker->>DB: Write repo_map
+  Worker->>DB: Repository ready and IndexJob succeeded
+  loop Until ready or failed
+    User->>API: Get status
+    API->>DB: Read Repository and IndexJob
+    API-->>User: Status and stage
+  end
