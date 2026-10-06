@@ -30,3 +30,19 @@ class Settings(BaseSettings):
     # Local PostgreSQL from docker-compose.yml. Tests use other databases
     # on the same server; they never write to this one.
     database_url: str = "postgresql+psycopg://pr1:pr1@localhost:5433/pr1"
+
+    # Embeddings. The key is never logged. Budget is checked before the first call.
+    embedding_api_key: SecretStr | None = None
+    embedding_model: str = "text-embedding-3-small"
+    embedding_base_url: str = "https://api.openai.com/v1"
+    embedding_timeout_seconds: float = 60.0
+    embedding_batch_size: int = 16
+    embedding_budget_tokens: int = 1_000_000
+    embedding_usd_per_million_tokens: float = 0.02
+    transient_max_retries: int = 3
+
+    # Indexing worker.
+    index_lease_seconds: float = 120.0
+    index_attempt_seconds: float = 15 * 60
+    index_max_attempts: int = 3
+    reaper_interval_seconds: float = 30.0

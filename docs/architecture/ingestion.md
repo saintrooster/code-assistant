@@ -24,8 +24,8 @@ The queue is the `index_job` table. There is no separate broker.
 | Heartbeat | The worker extends the lease after each stage and each embedding batch. |
 | One active job per source | A partial unique index on `repository_id` where the job is `queued` or `running`. |
 | Clean start | Each attempt first deletes any `File` and `CodeChunk` rows already stored for that source, so a re-delivered job is idempotent. |
-| Reaper | Jobs whose lease expired go back to `queued` if attempts remain, otherwise they fail. |
-| Transient errors | GitHub 5xx, provider 429 or 5xx, and timeouts are retried with exponential backoff inside a stage. If retries run out, the attempt ends and the job is re-queued, up to 3 attempts. |
+| Reaper | An expired lease fails that attempt. If attempts remain, the source returns to `pending` and a new `IndexJob` is queued; otherwise the source fails. |
+| Transient errors | GitHub 5xx, provider 429 or 5xx, and timeouts are retried with exponential backoff inside a stage. If those retries run out, that attempt is marked `failed`. While fewer than 3 attempts have been used, the source returns to `pending` and a new `IndexJob` is queued. |
 | Permanent errors | Not found, private, over a limit, nothing indexable. These fail the source immediately. |
 | Wall-clock timeout | 15 minutes per attempt. |
 
@@ -166,7 +166,7 @@ The worker reports nothing to the API directly. The UI polls the status API, whi
 | Repository not found or private | Source `failed`: "repository not found or not public." |
 | Archive unsafe or over a limit | Source `failed`, naming the rule or limit. |
 | Provider outage | Retried within the attempt, then up to 3 attempts. After that the source is `failed`. |
-| Worker crash | Lease expires, the reaper re-queues the job, and the next attempt starts clean. |
+| Worker crash | Lease expires. The reaper fails that attempt and, if attempts remain, queues a new one. The next attempt starts by deleting stored files and chunks. |
 | User retries a failed source | New `IndexJob` with the next attempt number. Earlier rows are deleted when it starts. |
 
 ## Exit condition

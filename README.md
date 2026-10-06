@@ -35,7 +35,10 @@ pip install -r requirements.txt
 ```powershell
 python main.py https://github.com/pallets/itsdangerous
 python main.py docs\01-product.md
+python -m app.worker
 ```
+
+`python -m app.worker` забирает задачи из базы и индексирует их. Остановить: Ctrl+C. Ключ эмбеддингов — `EMBEDDING_API_KEY` в `.env`.
 
 ## База
 

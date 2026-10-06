@@ -246,6 +246,7 @@ Public repositories only. A private repository is reported as inaccessible.
 | --- | --- |
 | Compressed download or upload | 100 MB |
 | Indexed text per source | 50 MB |
+| Embedding tokens per source | 1,000,000 (`embedding_budget_tokens`). Checked after chunking, before the first embedding call. Over budget fails the source with `embedding_budget_exceeded` and the estimate. |
 | Single file | 1 MB |
 | Files per source | 5,000 |
 | Repository map in a prompt | 2,000 tokens |
