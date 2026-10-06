@@ -9,9 +9,12 @@
 ```
 main.py            точка входа: python main.py <ссылка-или-файл>
 app/
-  settings.py      лимиты (размеры, количество файлов); можно менять через .env
+  settings.py      лимиты и адрес базы; можно менять через .env
   scanner.py       скачивание, распаковка, фильтры, скрытие секретов
   chunking.py      нарезка на чанки и карта репозитория
+  db/              таблицы PostgreSQL и чтение только своих данных
+migrations/        миграции базы (Alembic)
+docker-compose.yml локальная база PostgreSQL 16 с pgvector
 tests/             тесты (pytest)
 docs/              архитектура и план разработки
 data/              данные
@@ -33,6 +36,16 @@ pip install -r requirements.txt
 python main.py https://github.com/pallets/itsdangerous
 python main.py docs\01-product.md
 ```
+
+## База
+
+Для тестов базы и следующих задач нужен PostgreSQL. В Docker:
+
+```powershell
+docker compose up -d
+```
+
+Снаружи контейнер доступен на порту 5433: порт 5432 обычно занимает установленный PostgreSQL. Пользователь, пароль и база для локальной разработки: `pr1`. Свой адрес можно записать в `.env` как `DATABASE_URL`.
 
 ## Проверки
 

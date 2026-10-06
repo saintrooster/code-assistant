@@ -2,7 +2,7 @@
 
 All records live in one PostgreSQL database with pgvector. Every record below `User` belongs to exactly one user, either directly or through its `Repository`, and is deleted with it.
 
-A documentation upload uses the same records as a GitHub repository. `Repository.source_kind` is `github` or `documentation`.
+A documentation upload uses the same records as a GitHub repository. `Repository.source_kind` is `github` or `documentation`. The upload's bytes live in `SourceUpload`, one row per documentation source. A GitHub source has no upload row; its files are fetched during indexing.
 
 ## When each record appears
 
@@ -27,6 +27,7 @@ flowchart LR
 | --- | --- | --- |
 | `User` | First sign-in. | — |
 | `Repository` | The API accepts a GitHub URL or an upload. Status `pending`. | For requests rejected by validation or quota. |
+| `SourceUpload` | The API accepts a documentation upload. | For a GitHub source. |
 | `IndexJob` | With the `Repository`, and again on each user retry. | Never for a rejected request. |
 | `File` | The worker has fetched, filtered, and redacted the source. One row per kept file. | For skipped, binary, oversized, or credential files. |
 | `CodeChunk` | A kept file has been split. Documentation sections are chunks too, marked by `chunk_kind`. | For skipped files. |
@@ -67,6 +68,7 @@ sequenceDiagram
 erDiagram
   User ||--o{ Repository : owns
   Repository ||--o{ IndexJob : indexed_by
+  Repository ||--o| SourceUpload : stores
   Repository ||--o{ File : contains
   File ||--o{ CodeChunk : splits_into
   Repository ||--o{ Query : answers
@@ -99,6 +101,10 @@ erDiagram
     string stage
     timestamp lease_expires_at
   }
+  SourceUpload {
+    uuid repository_id
+    string filename
+  }
   File {
     uuid id
     uuid repository_id
@@ -113,6 +119,7 @@ erDiagram
     string chunk_kind
     string symbol_name
     string section_title
+    string identifiers
     int start_line
     int end_line
     vector embedding
@@ -161,7 +168,7 @@ The ER diagram shows key fields only. The tables below are complete.
 | Field | Meaning |
 | --- | --- |
 | `id` | User id. Every ownership check compares against it. |
-| `email` | Login identity. |
+| `email` | Login identity. One row per email. |
 | `created_at` | First sign-in. |
 
 ## Repository
@@ -188,6 +195,17 @@ Invariants:
 - Questions are accepted only when `status = ready`.
 - `ready` is final. Indexing a newer commit means adding the repository again as a new source.
 
+## SourceUpload
+
+The bytes of one documentation upload. One row per documentation source, deleted with the repository. A GitHub source has no row.
+
+| Field | Meaning |
+| --- | --- |
+| `repository_id` | The source. Also the primary key. |
+| `filename` | Name of the uploaded file. |
+| `data` | File bytes. |
+| `created_at` | When the upload was stored. |
+
 ## IndexJob
 
 One row per indexing attempt. It is also the work queue.
@@ -206,6 +224,7 @@ One row per indexing attempt. It is also the work queue.
 | `tokens_embedded`, `embedding_cost_usd` | Cost of the attempt. |
 | `error_code`, `error_message`, `retryable` | Failure detail. |
 | `started_at`, `finished_at` | Attempt timing. |
+| `created_at` | When the attempt was queued. The worker claims the oldest `queued` row. |
 
 Invariant: at most one `queued` or `running` job per repository, enforced by a partial unique index.
 
@@ -239,8 +258,10 @@ Created when a file is split. Documentation sections are chunks too.
 | `start_line`, `end_line` | Inclusive, 1-based lines in `File.text`. |
 | `text` | Span text, as sent to the embedding model and the generator. |
 | `token_count` | Used for packing the context budget. |
-| `search_tsv` | Generated `tsvector` over text, symbol name, section title, and path. GIN index. |
-| `embedding` | Vector from `Repository.embedding_model`. HNSW index. |
+| `identifiers` | Identifier parts, separated by spaces (`create_agent` gives `create agent`). |
+| `path` | Copy of `File.path`. A generated column cannot read another table, and search has to match the path. |
+| `search_tsv` | Generated `tsvector`, `simple` configuration, over text, identifiers, symbol name, section title, and path. Slashes and dots in the path are turned into spaces first, because `simple` indexes words and drops file-path tokens. GIN index. `simple` does not stem words, so identifier spellings stay intact. |
+| `embedding` | Vector from `Repository.embedding_model`. No fixed dimension, because each source records its own model. No approximate index: search is an exact distance ordering inside one source. An approximate index filtered by source can silently drop matches. At most about 16,000 chunks per source keeps that fast. Task 10 decides on an index from measurements. |
 
 Invariants:
 
@@ -351,4 +372,4 @@ The ingestion worker and the user-facing query path never write `EvalRun` or `Ev
 
 ## Deletion
 
-Deleting a `Repository` cascades to its `IndexJob`, `File`, `CodeChunk`, `Query`, `QueryContext`, `Citation`, and the `Evaluation` rows of its queries. Uploaded bytes and scratch files are removed with it. Deleting a `User` deletes their repositories the same way.
+Deleting a `Repository` cascades to its `SourceUpload`, `IndexJob`, `File`, `CodeChunk`, `Query`, `QueryContext`, `Citation`, and the `Evaluation` rows of its queries. Deleting a `User` deletes their repositories the same way. `EvalRun` stays; it is not owned by a user.

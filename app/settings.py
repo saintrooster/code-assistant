@@ -26,3 +26,7 @@ class Settings(BaseSettings):
     scan_max_file_bytes: int = 1 * MB
     scan_max_files: int = 5_000
     scan_max_total_text_bytes: int = 50 * MB
+
+    # Local PostgreSQL from docker-compose.yml. Tests use other databases
+    # on the same server; they never write to this one.
+    database_url: str = "postgresql+psycopg://pr1:pr1@localhost:5433/pr1"

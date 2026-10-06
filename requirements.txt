@@ -8,6 +8,12 @@ tree-sitter-python>=0.23
 tree-sitter-javascript>=0.23
 tree-sitter-typescript>=0.23
 
+# Database (task 3).
+sqlalchemy>=2.0
+alembic>=1.13
+psycopg[binary]>=3.2
+pgvector>=0.3
+
 # Only for checking the code: tests and style.
 pytest>=8.3
 ruff>=0.8
