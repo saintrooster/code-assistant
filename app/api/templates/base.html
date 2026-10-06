@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="csrf-token" content="{{ csrf }}">
+  <title>{{ title }}</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header>
+    <a href="/">Sources</a>
+    {% if user %}
+    <form data-action="logout" action="/auth/logout" method="post">
+      <button type="submit">Sign out {{ user.email }}</button>
+    </form>
+    {% else %}
+    <a href="/auth/login">Sign in with GitHub</a>
+    {% endif %}
+  </header>
+  <main>
+    {% block body %}{% endblock %}
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block body %}
+<p><a href="/">Sources</a></p>
+<article class="source-card"{% if source.status in ["pending", "indexing"] %} data-poll="{{ source.id }}" data-status="{{ source.status }}"{% endif %}>
+  <h1>{{ source.origin }}</h1>
+  <p><span class="status status-{{ source.status }}" data-field="status">{{ source.status }}</span> <span data-field="stage">{{ source.stage or "—" }}</span></p>
+</article>
+{% if target_path %}
+<p class="target-note">This question is about {{ target_path }}{% if target_start %} lines {{ target_start }}–{{ target_end }}{% endif %}.</p>
+{% endif %}
+<form id="ask-form" data-action="ask" data-ready="{{ 'true' if source.status == 'ready' else 'false' }}" action="/sources/{{ source.id }}/questions" method="post">
+  <input type="hidden" name="target_path" value="{{ target_path }}">
+  <input type="hidden" name="target_start_line" value="{{ target_start or "" }}">
+  <input type="hidden" name="target_end_line" value="{{ target_end or "" }}">
+  <label for="question">Question</label>
+  <textarea id="question" name="question"{% if source.status != "ready" %} disabled{% endif %}>{{ question }}</textarea>
+  <button type="submit"{% if source.status != "ready" %} disabled{% endif %}>Ask</button>
+</form>
+<p id="form-error" role="alert"></p>
+<div id="stream" class="stream"></div>
+<div id="final"></div>
+{% endblock %}

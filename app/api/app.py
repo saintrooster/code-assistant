@@ -23,8 +23,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.api.html import render_answer
+from app.api.excerpt import numbered_excerpt
 from app.api.oauth import GitHubOAuth, OAuthError
+from app.api.ui import ContentSecurityPolicy, register_pages, render_final
 from app.db.access import (
     create_job,
     create_source,
@@ -136,8 +137,9 @@ def create_app(
     app.state.llm = llm
     app.state.now = clock
 
-    # Added first, so SessionMiddleware (added next) runs outside it and loads
-    # the cookie before this check reads request.session.
+    # Added first, so SessionMiddleware (added last) runs outside it and loads
+    # the cookie before the CSRF check reads request.session.
+    app.add_middleware(ContentSecurityPolicy)
     app.add_middleware(CSRFMiddleware)
     app.add_middleware(
         SessionMiddleware,
@@ -362,7 +364,7 @@ def create_app(
                         event = await anyio.to_thread.run_sync(_next_event, stream)
                     except _StreamFinished:
                         break
-                    yield _sse(event)
+                    yield _sse(event, source.id)
             finally:
                 _close_stream(stream)
                 await anyio.to_thread.run_sync(db.commit)
@@ -382,27 +384,18 @@ def create_app(
         stored = get_file_by_path(db, user.id, source.id, path)
         if stored is None:
             raise APIError(404, "not_found", "File not found.")
-        lines = stored.text.splitlines()
-        total = max(len(lines), 1)
-        first = 1 if start is None else start
-        last = total if end is None else end
-        first = min(max(first, 1), total)
-        last = min(max(last, first), total)
-        context = app.state.settings.inspection_context_lines
-        view_from = max(1, first - context)
-        view_to = min(total, last + context)
-        numbered = [
-            f"{number}|{lines[number - 1]}" if number <= len(lines) else f"{number}|"
-            for number in range(view_from, view_to + 1)
-        ]
+        numbered, first, last = numbered_excerpt(
+            stored.text, start, end, app.state.settings.inspection_context_lines
+        )
         permalink = None
         if source.source_kind == "github":
             permalink = github_permalink(
                 source.origin, source.commit_sha, stored.path, first, last
             )
         headers = {"X-Permalink": permalink} if permalink else {}
-        return PlainTextResponse("\n".join(numbered) + "\n", headers=headers)
+        return PlainTextResponse(numbered, headers=headers)
 
+    register_pages(app)
     return app
 
 
@@ -547,7 +540,7 @@ def _close_stream(stream: Iterator[Event]) -> None:
         return
 
 
-def _sse(event: Event) -> str:
+def _sse(event: Event, source_id: uuid.UUID | None = None) -> str:
     if isinstance(event, TokenEvent):
         payload = {"text": event.text}
         name = "token"
@@ -557,6 +550,11 @@ def _sse(event: Event) -> str:
     else:
         assert isinstance(event, FinalEvent)
         payload = event.model_dump(mode="json")
-        payload["html"] = render_answer(event.answer)
+        payload["html"] = render_final(
+            source_id or uuid.UUID(int=0),
+            event.status,
+            event.answer,
+            event.sources,
+        )
         name = "final"
     return f"event: {name}\ndata: {json.dumps(payload)}\n\n"

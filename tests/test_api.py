@@ -123,6 +123,15 @@ def sign_in(client: TestClient, oauth: FakeOAuth, email: str) -> dict[str, str]:
     return {"X-CSRF-Token": token}
 
 
+def test_home_shows_the_signed_in_user(api) -> None:
+    client, _session, oauth, _llm = api
+    sign_in(client, oauth, "owner@example.com")
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "owner@example.com" in page.text
+    assert "Sign out" in page.text
+
+
 def test_health(api) -> None:
     client, _session, _oauth, _llm = api
     assert client.get("/health").json() == {"status": "ok"}

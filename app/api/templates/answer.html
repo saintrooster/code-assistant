@@ -1,0 +1,24 @@
+{% if status == "failed" %}
+<p class="answer-failed">{{ message }}</p>
+{% elif status == "insufficient" %}
+<article class="answer-insufficient">
+  <p class="answer-label">Not enough support in this source.</p>
+  <div class="answer-body">{{ body | safe }}</div>
+</article>
+{% else %}
+<article class="answer-answered">
+  <div class="answer-body">{{ body | safe }}</div>
+  {% if sources %}
+  <ol class="sources">
+    {% for source in sources %}
+    <li>
+      {% if source.viewer %}<a href="{{ source.viewer }}">{{ source.path }}</a>{% else %}{{ source.section_title or "Source" }}{% endif %}
+      {% if source.symbol_name %}{{ source.symbol_name }}{% elif source.section_title and source.viewer %}{{ source.section_title }}{% endif %}
+      {% if source.start_line %}lines {{ source.start_line }}–{{ source.end_line }}{% endif %}
+      {% if source.permalink %}<a href="{{ source.permalink }}">Permalink</a>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+</article>
+{% endif %}

@@ -21,6 +21,7 @@ python-multipart>=0.0.20
 itsdangerous>=2.2
 markdown-it-py>=3
 nh3>=0.2
+jinja2>=3.1
 
 # Only for checking the code: tests and style.
 pytest>=8.3

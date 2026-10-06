@@ -40,7 +40,7 @@ python -m app.worker
 
 `python -m app.worker` забирает задачи из базы и индексирует их. Остановить: Ctrl+C. Ключ эмбеддингов — `EMBEDDING_API_KEY` в `.env`. Ключ ответа — `LLM_API_KEY` в `.env`; модель по умолчанию `gpt-4o-mini`.
 
-API: `python -m app.api`. Вход через GitHub OAuth (`GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`). Подпись cookie — `SESSION_SECRET`.
+API и страницы: `python -m app.api`, затем открыть тот же адрес в браузере. Вход через GitHub OAuth (`GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`). Подпись cookie — `SESSION_SECRET`. На локальном `http://` нужна `SESSION_HTTPS_ONLY=false`, иначе браузер не сохранит Secure cookie.
 
 ## База
 

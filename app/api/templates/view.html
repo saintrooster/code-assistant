@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block body %}
+<p><a href="/sources/{{ source_id }}/ask">Back to the question</a></p>
+<h1>{{ path }}</h1>
+<p><a href="{{ explain_url }}">Explain this</a></p>
+{% if permalink %}
+<p><a href="{{ permalink }}">Open on GitHub</a></p>
+{% endif %}
+<pre class="file-text">{{ text }}</pre>
+{% endblock %}
