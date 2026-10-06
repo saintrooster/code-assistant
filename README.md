@@ -38,7 +38,7 @@ python main.py docs\01-product.md
 python -m app.worker
 ```
 
-`python -m app.worker` забирает задачи из базы и индексирует их. Остановить: Ctrl+C. Ключ эмбеддингов — `EMBEDDING_API_KEY` в `.env`.
+`python -m app.worker` забирает задачи из базы и индексирует их. Остановить: Ctrl+C. Ключ эмбеддингов — `EMBEDDING_API_KEY` в `.env`. Ключ ответа — `LLM_API_KEY` в `.env`; модель по умолчанию `gpt-4o-mini`.
 
 ## База
 

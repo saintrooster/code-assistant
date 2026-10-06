@@ -41,6 +41,15 @@ class Settings(BaseSettings):
     embedding_usd_per_million_tokens: float = 0.02
     transient_max_retries: int = 3
 
+    # Answer model. OpenAI-compatible chat completions. The key is never logged.
+    llm_api_key: SecretStr | None = None
+    llm_model: str = "gpt-4o-mini"
+    llm_base_url: str = "https://api.openai.com/v1"
+    llm_timeout_seconds: float = 120.0
+    llm_max_output_tokens: int = 1_500
+    llm_usd_per_million_input_tokens: float = 0.15
+    llm_usd_per_million_output_tokens: float = 0.60
+
     # Retrieval. The evidence gate stays off until a threshold is configured.
     retrieval_top_k: int = 30
     retrieval_rrf_k: int = 60

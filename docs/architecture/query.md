@@ -139,7 +139,9 @@ The prompt has three parts with different trust levels.
 | Sources | Untrusted | `MAP` and spans `S1..Sn`. Each is wrapped in a delimiter carrying its label, path, symbol or section, and line range. Each line is prefixed with its line number. |
 | Question | Untrusted | The user's text. |
 
-The model has no tools and no network access.
+The model has no tools and no network access. The default answer model is `gpt-4o-mini` (`llm_model`). `LLM_API_KEY` and `LLM_BASE_URL` select an OpenAI-compatible chat endpoint. Output is capped at 1,500 tokens.
+
+The prompt template version is `1` (`PROMPT_VERSION`), stored on the query. Sections appear in this order: trusted rules, `<<<MAP>>>`, spans `<<<SOURCE S1 ...>>>`, then `<<<QUESTION>>>`. A `<<<` inside a chunk or the question is escaped to `<\<\<`, so source text cannot close its own block.
 
 The model must:
 

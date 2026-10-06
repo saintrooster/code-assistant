@@ -129,6 +129,7 @@ def retrieve(
     *,
     settings: Settings | None = None,
     embedder: Embedder | None = None,
+    query: Query | None = None,
 ) -> RetrievalResult:
     """Search one source and store the query plus one trace row per candidate."""
     settings = settings or Settings()
@@ -145,17 +146,25 @@ def retrieve(
     files = list(session.scalars(select(File).where(File.repository_id == source.id)))
     identifiers = extract_identifiers(question)
     scope = _resolve_scope(question, target, files, chunks, identifiers)
-    query = Query(
-        repository_id=source.id,
-        origin="user",
-        question=question,
-        target_path=target.path if target is not None else None,
-        target_start_line=target.start_line if target is not None else None,
-        target_end_line=target.end_line if target is not None else None,
-        retrieval_mode=scope.mode,
-        status="running",
-    )
-    session.add(query)
+    if query is None:
+        query = Query(
+            repository_id=source.id,
+            origin="user",
+            question=question,
+            target_path=target.path if target is not None else None,
+            target_start_line=target.start_line if target is not None else None,
+            target_end_line=target.end_line if target is not None else None,
+            retrieval_mode=scope.mode,
+            status="running",
+        )
+        session.add(query)
+    else:
+        query.question = question
+        query.target_path = target.path if target is not None else None
+        query.target_start_line = target.start_line if target is not None else None
+        query.target_end_line = target.end_line if target is not None else None
+        query.retrieval_mode = scope.mode
+        query.status = "running"
     session.flush()
 
     embedded = embedder.embed([question])
