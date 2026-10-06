@@ -73,6 +73,7 @@ def answer_question(
     settings: Settings | None = None,
     embedder: Embedder | None = None,
     llm: LLM | None = None,
+    origin: str = "user",
 ) -> Iterator[Event]:
     """Create a running query, retrieve, then stream a validated answer."""
     settings = settings or Settings()
@@ -85,7 +86,7 @@ def answer_question(
     started = time.perf_counter()
     query = Query(
         repository_id=source.id,
-        origin="user",
+        origin=origin,
         question=question,
         target_path=target.path if target is not None else None,
         target_start_line=target.start_line if target is not None else None,

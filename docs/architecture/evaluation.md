@@ -14,7 +14,7 @@ This document defines how NFR-006 and NFR-007 in [02-requirements.md](../02-requ
 
 ## Golden set
 
-The set is a versioned file in the project repository, for example `eval/golden.yaml`. Each case pins its source to a commit, so the expected lines stay valid.
+The set is a versioned file in the project repository, `eval/golden.yaml`. Each case pins its source to a commit, so the expected lines stay valid. The checked-in set uses small fixture trees under `eval/fixtures`, pinned by a snapshot id, so those lines can be checked without cloning a remote repository.
 
 | Field | Meaning |
 | --- | --- |

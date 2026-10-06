@@ -196,6 +196,31 @@ def _run(
 
     if halted():
         return
+    index_from_result(
+        session_factory,
+        settings,
+        embedder,
+        job_id,
+        result,
+        clock,
+        sleep,
+        halted,
+        on_stage,
+    )
+
+
+def index_from_result(
+    session_factory: Callable[[], Session],
+    settings: Settings,
+    embedder: EmbedderLike,
+    job_id: uuid.UUID,
+    result: ScanResult,
+    clock: Clock,
+    sleep: Sleeper,
+    halted: Callable[[], bool],
+    on_stage: Callable[[str], None] | None,
+) -> None:
+    """Store, chunk, embed, and mark ready from a scan that already succeeded."""
     _stage(session_factory, settings, job_id, "extract", clock, on_stage)
 
     if halted():

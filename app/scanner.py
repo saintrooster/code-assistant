@@ -26,7 +26,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from functools import partial
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import IO, Literal
 from urllib.parse import quote
 
@@ -855,3 +855,20 @@ def collect_files(
     if not files:
         raise ScanError("no_indexable_files", "no indexable files found")
     return sorted(files.values(), key=lambda file: file.path), report
+
+
+def scan_tree(
+    root: Path, settings: Settings, *, allow_code: bool, commit_sha: str
+) -> ScanResult:
+    """Scan a pinned directory with the same filters as an archive."""
+    entries: list[ArchiveEntry] = []
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        data = path.read_bytes()
+        relative = path.relative_to(root).as_posix()
+        entries.append(
+            ArchiveEntry(relative, "file", len(data), lambda data=data: data)
+        )
+    files, report = collect_files(iter(entries), settings, allow_code=allow_code)
+    return ScanResult(commit_sha=commit_sha, files=files, report=report)
