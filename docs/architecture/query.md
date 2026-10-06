@@ -205,7 +205,7 @@ sequenceDiagram
 | Sources | One entry per valid citation, in answer order. |
 | Location | Path. Symbol or section when stored. Line range. |
 | Permalink | For GitHub sources: `https://github.com/{owner}/{repo}/blob/{commit_sha}/{path}#L{start}-L{end}`. |
-| Inspection | The source inspection API returns the stored range as plain text. Redacted secrets stay redacted. |
+| Inspection | The source inspection API returns the stored range as plain text, plus three lines of context on each side, clamped to the file. Redacted secrets stay redacted. |
 
 An insufficient-support answer has no sources. The system never attaches a nearby, unused file to make an answer look cited.
 

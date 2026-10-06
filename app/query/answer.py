@@ -94,7 +94,27 @@ def answer_question(
     )
     session.add(query)
     session.flush()
+    try:
+        yield from _events(
+            session, source, question, target, settings, embedder, llm, query, started
+        )
+    except GeneratorExit:
+        if query.status == "running":
+            _fail(session, query, "client_closed", started)
+        raise
 
+
+def _events(
+    session: Session,
+    source: Repository,
+    question: str,
+    target: Target | None,
+    settings: Settings,
+    embedder: Embedder,
+    llm: LLM,
+    query: Query,
+    started: float,
+) -> Iterator[Event]:
     try:
         found = retrieve(
             session,

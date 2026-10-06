@@ -25,4 +25,4 @@ Dependencies are listed in `requirements.txt` and installed with pip into a `.ve
 ## Consequences
 
 - Libraries outside this table are added only when a task requires them, and the addition is recorded here or in a new ADR.
-- Each task adds only the dependencies it uses. Task 1 needs httpx, Pydantic, and Pydantic settings. Task 3 adds SQLAlchemy, Alembic, psycopg, and pgvector. Local PostgreSQL 16 with pgvector is started with Docker Compose.
+- Each task adds only the dependencies it uses. Task 1 needs httpx, Pydantic, and Pydantic settings. Task 3 adds SQLAlchemy, Alembic, psycopg, and pgvector. Task 7 adds FastAPI, uvicorn, python-multipart, itsdangerous, markdown-it-py, and nh3. Local PostgreSQL 16 with pgvector is started with Docker Compose.

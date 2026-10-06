@@ -57,6 +57,17 @@ class Settings(BaseSettings):
     retrieval_max_tokens: int = 8_000
     evidence_distance_threshold: float | None = None
 
+    # Web API. The session secret signs the cookie. OAuth secrets are never logged.
+    session_secret: SecretStr = SecretStr("dev-only-change-me")
+    session_https_only: bool = True
+    app_base_url: str = "http://localhost:8000"
+    github_oauth_client_id: str = ""
+    github_oauth_client_secret: SecretStr | None = None
+    sources_per_day: int = 10
+    questions_per_minute: int = 10
+    question_max_characters: int = 2_000
+    inspection_context_lines: int = 3
+
     # Indexing worker.
     index_lease_seconds: float = 120.0
     index_attempt_seconds: float = 15 * 60
