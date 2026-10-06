@@ -41,6 +41,13 @@ class Settings(BaseSettings):
     embedding_usd_per_million_tokens: float = 0.02
     transient_max_retries: int = 3
 
+    # Retrieval. The evidence gate stays off until a threshold is configured.
+    retrieval_top_k: int = 30
+    retrieval_rrf_k: int = 60
+    retrieval_max_spans: int = 12
+    retrieval_max_tokens: int = 8_000
+    evidence_distance_threshold: float | None = None
+
     # Indexing worker.
     index_lease_seconds: float = 120.0
     index_attempt_seconds: float = 15 * 60

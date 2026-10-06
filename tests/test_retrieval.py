@@ -1,0 +1,462 @@
+"""Retrieval: identifiers, scope, hybrid search, packing, the gate, and the trace."""
+
+import uuid
+
+from app.chunking import count_tokens, split_identifiers
+from app.db.models import CodeChunk, File, Query, QueryContext, Repository, User
+from app.providers.embeddings import FakeEmbedder
+from app.query.retrieval import Target, extract_identifiers, retrieve
+from app.settings import Settings
+
+QUESTION_VECTOR = [0.1, 0.2, 0.3, 0.0]
+FAR = [1.0, 0.0, 0.0, 0.0]
+
+
+def test_backticked_text() -> None:
+    assert extract_identifiers("Where is `create_agent` used?") == ["create_agent"]
+
+
+def test_camel_case() -> None:
+    assert extract_identifiers("How does StateGraph start?") == ["StateGraph"]
+
+
+def test_snake_case() -> None:
+    assert extract_identifiers("Where is create_agent called?") == ["create_agent"]
+
+
+def test_dotted_name() -> None:
+    assert extract_identifiers("What does os.path.join return?") == ["os.path.join"]
+
+
+def test_file_token() -> None:
+    assert extract_identifiers("Explain docs/guide.md please") == ["docs/guide.md"]
+
+
+def _settings(**overrides) -> Settings:
+    return Settings(
+        _env_file=None, github_token=None, embedding_api_key=None, **overrides
+    )
+
+
+def _source(db, email: str = "owner@example.com") -> Repository:
+    user = User(email=email)
+    db.add(user)
+    db.flush()
+    source = Repository(
+        owner_id=user.id,
+        source_kind="documentation",
+        origin="notes",
+        status="ready",
+        embedding_model="fake-embedder",
+        embedding_dims=4,
+    )
+    db.add(source)
+    db.flush()
+    return source
+
+
+def _chunk(
+    db,
+    source: Repository,
+    path: str,
+    text: str,
+    *,
+    ordinal: int = 1,
+    symbol_name: str | None = None,
+    symbol_kind: str | None = None,
+    section_title: str | None = None,
+    start_line: int = 1,
+    end_line: int | None = None,
+    token_count: int | None = None,
+    embedding: list[float] | None = FAR,
+    file_kind: str = "code",
+    language: str = "python",
+) -> CodeChunk:
+    stored = db.query(File).filter_by(repository_id=source.id, path=path).one_or_none()
+    if stored is None:
+        stored = File(
+            repository_id=source.id,
+            path=path,
+            file_kind=file_kind,
+            language=language,
+            text=text,
+            byte_size=len(text.encode()),
+            line_count=text.count("\n") + 1,
+            redaction_count=0,
+        )
+        db.add(stored)
+        db.flush()
+    chunk = CodeChunk(
+        repository_id=source.id,
+        file_id=stored.id,
+        ordinal=ordinal,
+        chunk_kind=file_kind,
+        symbol_name=symbol_name,
+        symbol_kind=symbol_kind,
+        section_title=section_title,
+        start_line=start_line,
+        end_line=end_line or start_line,
+        text=text,
+        token_count=count_tokens(text) if token_count is None else token_count,
+        identifiers=split_identifiers(f"{symbol_name or ''} {text}"),
+        path=path,
+        embedding=embedding,
+    )
+    db.add(chunk)
+    db.flush()
+    return chunk
+
+
+def _ask(db, source, question, target=None, **settings):
+    return retrieve(
+        db,
+        source,
+        question,
+        target,
+        settings=_settings(**settings),
+        embedder=FakeEmbedder(),
+    )
+
+
+def test_full_text_finds_a_call_site(db) -> None:
+    source = _source(db)
+    definition = _chunk(
+        db,
+        source,
+        "agent.py",
+        "def create_agent():\n    return Agent()\n",
+        symbol_name="create_agent",
+        symbol_kind="function",
+        embedding=[0.1, 0.2, 0.3, 5.0],
+    )
+    call = _chunk(
+        db,
+        source,
+        "main.py",
+        "def setup():\n    create_agent()\n",
+        symbol_name="setup",
+        symbol_kind="function",
+        embedding=FAR,
+    )
+    result = _ask(db, source, "Where is create_agent called?")
+    sent = {span.chunk_id for span in result.spans}
+    assert call.id in sent
+    assert definition.id in sent
+    call_trace = next(row for row in result.traces if row.chunk_id == call.id)
+    assert call_trace.lexical_rank is not None
+    assert result.retrieval_mode == "scoped"
+
+
+def test_semantic_search_finds_a_paraphrase(db) -> None:
+    source = _source(db)
+    section = _chunk(
+        db,
+        source,
+        "docs/access.md",
+        "Sign-in uses a password.\n",
+        section_title="Access",
+        file_kind="documentation",
+        language="markdown",
+        embedding=QUESTION_VECTOR,
+    )
+    _chunk(db, source, "other.py", "def unrelated():\n    return 0\n", embedding=FAR)
+    result = _ask(db, source, "How do people authenticate?")
+    assert result.spans[0].chunk_id == section.id
+    assert result.spans[0].label == "S1"
+    trace = result.traces[0]
+    assert trace.semantic_rank == 1
+    assert trace.lexical_rank is None
+    assert result.retrieval_mode == "general"
+
+
+def test_explicit_target_limits_the_file(db) -> None:
+    source = _source(db)
+    wanted = _chunk(db, source, "src/app.py", "def alpha():\n    return 1\n")
+    _chunk(db, source, "src/other.py", "def beta():\n    return 2\n")
+    result = _ask(db, source, "Explain src/other.py", Target(path="src/app.py"))
+    assert result.retrieval_mode == "scoped"
+    assert [span.chunk_id for span in result.spans] == [wanted.id]
+
+
+def test_path_in_the_question_scopes_to_that_file(db) -> None:
+    source = _source(db)
+    wanted = _chunk(db, source, "src/app.py", "def alpha():\n    return 1\n")
+    _chunk(db, source, "src/other.py", "def beta():\n    return 2\n")
+    result = _ask(db, source, "Explain src/app.py please")
+    assert result.retrieval_mode == "scoped"
+    assert [span.path for span in result.spans] == [wanted.path]
+
+
+def test_unique_file_name_scopes(db) -> None:
+    source = _source(db)
+    wanted = _chunk(db, source, "pkg/widget.py", "def alpha():\n    return 1\n")
+    _chunk(db, source, "pkg/other.py", "def beta():\n    return 2\n")
+    result = _ask(db, source, "What does widget.py do?")
+    assert result.retrieval_mode == "scoped"
+    assert [span.chunk_id for span in result.spans] == [wanted.id]
+
+
+def test_line_range_keeps_overlapping_chunks(db) -> None:
+    source = _source(db)
+    _chunk(db, source, "src/app.py", "first\n", start_line=1, end_line=10, ordinal=1)
+    middle = _chunk(
+        db, source, "src/app.py", "middle\n", start_line=11, end_line=20, ordinal=2
+    )
+    _chunk(db, source, "src/app.py", "last\n", start_line=21, end_line=30, ordinal=3)
+    result = _ask(
+        db,
+        source,
+        "Explain this range",
+        Target(path="src/app.py", start_line=15, end_line=16),
+    )
+    assert [span.chunk_id for span in result.spans] == [middle.id]
+
+
+def test_unique_symbol_includes_call_sites(db) -> None:
+    source = _source(db)
+    _chunk(
+        db,
+        source,
+        "lib.py",
+        "def StateGraph():\n    return 1\n",
+        symbol_name="StateGraph",
+        symbol_kind="class",
+    )
+    call = _chunk(db, source, "main.py", "graph = StateGraph()\n")
+    result = _ask(db, source, "Where is StateGraph constructed?")
+    assert result.retrieval_mode == "scoped"
+    assert call.id in {span.chunk_id for span in result.spans}
+
+
+def test_ambiguous_symbol_stays_general(db) -> None:
+    source = _source(db)
+    _chunk(
+        db,
+        source,
+        "a.py",
+        "def create_agent():\n    return 1\n",
+        symbol_name="create_agent",
+        symbol_kind="function",
+    )
+    _chunk(
+        db,
+        source,
+        "b.py",
+        "def create_agent():\n    return 2\n",
+        symbol_name="create_agent",
+        symbol_kind="function",
+    )
+    result = _ask(db, source, "Where is create_agent defined?")
+    assert result.retrieval_mode == "general"
+    assert {span.path for span in result.spans} == {"a.py", "b.py"}
+
+
+def test_ambiguous_file_name_stays_general(db) -> None:
+    source = _source(db)
+    _chunk(db, source, "a/widget.py", "def alpha():\n    return 1\n")
+    _chunk(db, source, "b/widget.py", "def beta():\n    return 2\n")
+    result = _ask(db, source, "What does widget.py do?")
+    assert result.retrieval_mode == "general"
+
+
+def test_over_budget_file_sends_outline_then_ranked_chunks(db) -> None:
+    source = _source(db)
+    symbols = []
+    for ordinal in (1, 2):
+        symbols.append(
+            _chunk(
+                db,
+                source,
+                "big.py",
+                f"def part_{ordinal}():\n    return {ordinal}\n",
+                ordinal=ordinal,
+                symbol_name=f"part_{ordinal}",
+                symbol_kind="function",
+                start_line=ordinal,
+                token_count=10,
+                embedding=[0.1, 0.2, 0.3, float(ordinal + 20)],
+            )
+        )
+    rest = []
+    for ordinal in range(3, 14):
+        rest.append(
+            _chunk(
+                db,
+                source,
+                "big.py",
+                f"note {ordinal}\n",
+                ordinal=ordinal,
+                start_line=ordinal,
+                token_count=10,
+                embedding=[0.1, 0.2, 0.3, float(ordinal)],
+            )
+        )
+    result = _ask(db, source, "Explain this file", Target(path="big.py"))
+    assert [span.chunk_id for span in result.spans[:2]] == [item.id for item in symbols]
+    assert len(result.spans) == 12
+    assert rest[-1].id not in {span.chunk_id for span in result.spans}
+    assert result.spans[2].chunk_id == rest[0].id
+
+
+def test_packing_stops_at_span_and_token_limits(db) -> None:
+    source = _source(db)
+    many = [
+        _chunk(
+            db,
+            source,
+            f"f{index}.py",
+            "qqqq\n",
+            token_count=100,
+            embedding=[0.1, 0.2, 0.3, float(index)],
+        )
+        for index in range(15)
+    ]
+    by_spans = _ask(db, source, "How does this work?")
+    assert [span.label for span in by_spans.spans] == [f"S{n}" for n in range(1, 13)]
+    assert [span.chunk_id for span in by_spans.spans] == [
+        chunk.id for chunk in many[:12]
+    ]
+
+    other = _source(db, email="other@example.com")
+    heavy = [
+        _chunk(
+            db,
+            other,
+            f"g{index}.py",
+            "qqqq\n",
+            token_count=1000,
+            embedding=[0.1, 0.2, 0.3, float(index)],
+        )
+        for index in range(10)
+    ]
+    by_tokens = _ask(db, other, "How does this work?")
+    assert len(by_tokens.spans) == 8
+    assert [span.chunk_id for span in by_tokens.spans] == [
+        chunk.id for chunk in heavy[:8]
+    ]
+    assert sum(span.token_count for span in by_tokens.spans) == 8000
+
+
+def test_gate_fires_only_when_both_conditions_hold(db) -> None:
+    source = _source(db)
+    _chunk(
+        db,
+        source,
+        "notes.md",
+        "Sign-in uses a password.\n",
+        embedding=FAR,
+        file_kind="documentation",
+        language="markdown",
+    )
+    _chunk(
+        db,
+        source,
+        "agent.py",
+        "def create_agent():\n    return 1\n",
+        symbol_name="create_agent",
+        symbol_kind="function",
+        embedding=FAR,
+    )
+
+    off = _ask(
+        db, source, "How do people authenticate?", evidence_distance_threshold=None
+    )
+    assert off.gate_fired is False
+    assert off.spans
+
+    far_and_named = _ask(
+        db,
+        source,
+        "How does create_agent work?",
+        evidence_distance_threshold=0.2,
+    )
+    assert far_and_named.gate_fired is False
+
+    near = _chunk(
+        db,
+        source,
+        "close.md",
+        "zzzz unrelated\n",
+        embedding=QUESTION_VECTOR,
+        file_kind="documentation",
+        language="markdown",
+    )
+    close = _ask(
+        db, source, "How do people authenticate?", evidence_distance_threshold=0.2
+    )
+    assert close.gate_fired is False
+    assert close.spans[0].chunk_id == near.id
+
+    blocked = _source(db, email="blocked@example.com")
+    _chunk(
+        db,
+        blocked,
+        "notes.md",
+        "Sign-in uses a password.\n",
+        embedding=FAR,
+        file_kind="documentation",
+        language="markdown",
+    )
+    fired = _ask(
+        db, blocked, "How do people authenticate?", evidence_distance_threshold=0.2
+    )
+    assert fired.gate_fired is True
+    assert fired.spans == []
+    assert fired.traces
+    assert all(row.sent_to_model is False and row.label is None for row in fired.traces)
+
+
+def test_trace_records_every_candidate(db) -> None:
+    source = _source(db)
+    both = _chunk(
+        db, source, "both.py", "alpha_widget is here\n", embedding=QUESTION_VECTOR
+    )
+    semantic_only = _chunk(
+        db, source, "sem.py", "nothing relevant\n", embedding=[0.1, 0.2, 0.3, 1.0]
+    )
+    lexical_only = _chunk(
+        db, source, "lex.py", "alpha_widget appears in the body\n", embedding=None
+    )
+    other = _source(db, email="stranger@example.com")
+    foreign = _chunk(
+        db, other, "foreign.py", "alpha_widget\n", embedding=QUESTION_VECTOR
+    )
+
+    result = _ask(db, source, "Where is alpha_widget?")
+    by_id = {row.chunk_id: row for row in result.traces}
+    assert set(by_id) == {both.id, semantic_only.id, lexical_only.id}
+    assert foreign.id not in by_id
+    assert by_id[both.id].semantic_rank == 1
+    assert by_id[both.id].lexical_rank is not None
+    assert by_id[semantic_only.id].semantic_rank is not None
+    assert by_id[semantic_only.id].lexical_rank is None
+    assert by_id[lexical_only.id].semantic_rank is None
+    assert by_id[lexical_only.id].lexical_rank is not None
+    assert sorted(row.fused_rank for row in result.traces) == [1, 2, 3]
+
+    stored = list(db.query(QueryContext).filter_by(query_id=result.query_id))
+    assert len(stored) == len(result.traces)
+    query = db.get(Query, result.query_id)
+    assert query.retrieval_mode == result.retrieval_mode
+    for row in result.traces:
+        match = next(item for item in stored if item.chunk_id == row.chunk_id)
+        assert match.semantic_rank == row.semantic_rank
+        assert match.lexical_rank == row.lexical_rank
+        assert match.fused_rank == row.fused_rank
+        assert match.sent_to_model == row.sent_to_model
+        assert match.label == row.label
+        assert (match.label is None) == (not match.sent_to_model)
+
+
+def test_no_chunk_from_another_source(db) -> None:
+    asked = _source(db, email="asked@example.com")
+    other = _source(db, email="other-source@example.com")
+    mine = _chunk(db, asked, "mine.py", "alpha_widget\n", embedding=FAR)
+    theirs = _chunk(db, other, "theirs.py", "alpha_widget\n", embedding=QUESTION_VECTOR)
+    result = _ask(db, asked, "Where is alpha_widget?")
+    ids = {span.chunk_id for span in result.spans} | {
+        row.chunk_id for row in result.traces
+    }
+    assert mine.id in ids
+    assert theirs.id not in ids
+    assert isinstance(theirs.id, uuid.UUID)

@@ -83,6 +83,8 @@ Two searches run over the source's chunks and are merged with reciprocal-rank fu
 | Semantic | How something works, how to use an API, explanations | Top 30 by cosine distance between the question embedding and `CodeChunk.embedding` |
 | Full-text | Where something is defined, created, or called | Top 30 by `ts_rank` over chunk text, symbol name, section title, and path. Exact identifier matches are boosted. |
 
+The two lists are merged by reciprocal-rank fusion. The constant is `retrieval_rrf_k`, default 60: a chunk at rank `r` in a list contributes `1 / (k + r)`.
+
 ```mermaid
 flowchart LR
   question[Question]
@@ -108,7 +110,9 @@ Full-text search covers chunk bodies, not only symbol names. A "where is the age
 1. Load the target file's chunks in line order, or the chunks that overlap the target range.
 2. If they fit the budget, send all of them.
 3. If not, send the file's symbol outline, then the chunks within that file ranked by the same hybrid search.
-4. For a symbol target, also add general full-text results for that identifier, so call sites outside the file can be cited.
+4. For a symbol target, also add general full-text results for that identifier, so call sites outside the file can be cited. Those call sites are packed after the file's own chunks and still count toward the 12-span and 8,000-token budget.
+
+The symbol outline in step 3 is that file's chunks whose `symbol_kind` is `function`, `class`, or `method`, in line order. Several files or several definitions for the same name are ambiguous, and retrieval stays general.
 
 ### Repository map
 
@@ -121,7 +125,7 @@ The model is not called when both of the following hold:
 - the best semantic distance is worse than the calibrated threshold; and
 - full-text search found no match for any extracted identifier.
 
-The result is an insufficient-support answer with no citations. The threshold is a configuration value. It is calibrated on the golden set so that answerable questions pass and unanswerable ones are stopped, and recalibrated whenever the embedding model or chunking changes. See [evaluation.md](evaluation.md).
+The result is an insufficient-support answer with no citations. The threshold is `evidence_distance_threshold`. When it is unset, the gate does not run. It is a configuration value. It is calibrated on the golden set so that answerable questions pass and unanswerable ones are stopped, and recalibrated whenever the embedding model or chunking changes. See [evaluation.md](evaluation.md).
 
 The gate only catches cases where nothing relevant was found. When weak evidence exists, the model is still asked, and it may also report insufficient support.
 
