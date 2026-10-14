@@ -1,43 +1,14 @@
 {% extends "base.html" %}
 {% block body %}
-<h1>Sources</h1>
-{% if notice and not sources %}
-<p class="provider-notice">{{ notice }}</p>
-{% endif %}
-<p id="form-error" role="alert"></p>
-{% if user %}
-<form data-action="github" action="/sources/github" method="post">
-  <label>GitHub repository <input name="url" type="url" required placeholder="https://github.com/owner/repo"></label>
-  <button type="submit">Add repository</button>
-</form>
-<form data-action="upload" action="/sources/upload" method="post" enctype="multipart/form-data">
-  <label>Documents <input name="upload" type="file" required accept=".md,.markdown,.rst,.txt,.zip"></label>
-  <button type="submit">Upload documents</button>
-</form>
-{% else %}
-<p><a href="/auth/login">Sign in with GitHub</a> to add a source.</p>
-{% endif %}
-{% for source in sources %}
-<article class="source-card"{% if source.status in ["pending", "indexing"] %} data-poll="{{ source.id }}" data-status="{{ source.status }}"{% endif %}>
-  <h2>{{ source.origin }}</h2>
-  <p>
-    <span class="status status-{{ source.status }}" data-field="status">{{ source.status }}</span>
-    <span data-field="stage">{{ source.stage or "—" }}</span>
-  </p>
-  <p>{{ source.file_count if source.file_count is not none else "—" }} files, {{ source.chunk_count if source.chunk_count is not none else "—" }} chunks</p>
-  <p>Commit <span class="commit">{{ source.commit_sha or "—" }}</span></p>
-  {% if source.error_code or source.error_message %}
-  <p class="source-error">{{ source.error_code }}: {{ source.error_message }}</p>
+<section class="welcome">
+  <h1>Sources</h1>
+  {% if notice and not sources %}
+  <p class="provider-notice">{{ notice }}</p>
   {% endif %}
-  <p><a href="/sources/{{ source.id }}/ask">Ask</a></p>
-  {% if source.status == "failed" %}
-  <form data-action="retry" action="/sources/{{ source.id }}/retry" method="post">
-    <button type="submit">Retry</button>
-  </form>
+  {% if user %}
+  <p>Choose a repository on the left. The chat on the right stays with that repository.</p>
+  {% else %}
+  <p><a href="/auth/login">Sign in with GitHub</a> to add a source.</p>
   {% endif %}
-  <form data-action="delete" data-confirm="Delete this source and everything indexed from it?" action="/sources/{{ source.id }}" method="post">
-    <button type="submit">Delete</button>
-  </form>
-</article>
-{% endfor %}
+</section>
 {% endblock %}

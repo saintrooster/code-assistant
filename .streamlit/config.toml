@@ -1,0 +1,20 @@
+[server]
+headless = true
+address = "0.0.0.0"
+port = 8501
+enableXsrfProtection = true
+
+[theme]
+base = "dark"
+primaryColor = "#8eb4ff"
+backgroundColor = "#0e1116"
+secondaryBackgroundColor = "#161b22"
+textColor = "#e8edf5"
+font = "sans serif"
+baseFontSize = 17
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"

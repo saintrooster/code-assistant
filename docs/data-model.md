@@ -268,7 +268,7 @@ Invariants:
 - `start_line` and `end_line` fall inside the file's line count.
 - `embedding` is set for every chunk of a `ready` source.
 
-`CodeChunk.text` duplicates part of `File.text`. At the 50 MB per-source limit, that costs less than slicing file text on every search.
+`CodeChunk.text` duplicates part of `File.text`. That costs less than slicing file text on every search.
 
 ## Embedding
 

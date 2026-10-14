@@ -27,7 +27,7 @@ The queue is the `index_job` table. There is no separate broker.
 | Reaper | An expired lease fails that attempt. If attempts remain, the source returns to `pending` and a new `IndexJob` is queued; otherwise the source fails. |
 | Transient errors | GitHub 5xx, provider 429 or 5xx, and timeouts are retried with exponential backoff inside a stage. If those retries run out, that attempt is marked `failed`. While fewer than 3 attempts have been used, the source returns to `pending` and a new `IndexJob` is queued. |
 | Permanent errors | Not found, private, over a limit, nothing indexable. These fail the source immediately. |
-| Wall-clock timeout | 15 minutes per attempt. |
+| Wall-clock timeout | 12 hours per attempt. |
 
 ## Stages
 
@@ -82,9 +82,9 @@ Dropped:
 - `.git`, dependency directories such as `node_modules` and `vendor`, and build output such as `dist`, `build`, and `target`;
 - binaries, images, archives, lockfiles, minified files, and files that do not decode as UTF-8;
 - credential files: `.env` and `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `credentials*.json`, `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`;
-- files over 1 MB.
+- files over 1 GB.
 
-If filtering leaves nothing, the source fails with "no indexable files." If the kept text exceeds 50 MB or 5,000 files, the source fails with the limit named. Partial indexing is not offered, because silently missing files would make "where is X" answers wrong.
+If filtering leaves nothing, the source fails with "no indexable files." If the kept text exceeds 1 GB or 100,000 files, the source fails with the limit named. A file that is skipped (binary, unknown type, too large, not UTF-8) does not fail the source. Partial indexing of files that would have been kept is not offered, because silently missing files would make "where is X" answers wrong.
 
 ## Chunk boundaries
 
@@ -111,7 +111,7 @@ It is built deterministically from data the worker already has. No model is call
 2. For each file with symbols, its top-level symbol names, starting with the largest top-level directories by number of kept files.
 3. The first section of the root README, up to 300 tokens.
 
-The map is truncated to 2,000 tokens. It is stored once per source and included in every prompt as source label `MAP`.
+The map is truncated to 2,000 tokens. Symbols are shortened first, then the directory tree. The README opening stays unless it alone exceeds the budget. The map is stored once per source and included in every prompt as source label `MAP`.
 
 ## Sequence
 

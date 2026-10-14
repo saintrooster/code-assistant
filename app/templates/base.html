@@ -4,22 +4,59 @@
   <meta charset="utf-8">
   <meta name="csrf-token" content="{{ csrf }}">
   <title>{{ title }}</title>
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/app.css?v=2">
 </head>
 <body>
-  <header>
-    <a href="/">Sources</a>
+  <aside class="sidebar">
+    <a class="brand" href="/">Sources</a>
+    <nav class="repos">
+      {% for source in sources | default([]) %}
+      <div class="repo{% if active_id is defined and active_id == source.id %} is-active{% endif %}"{% if source.status in ["pending", "indexing"] %} data-poll="{{ source.id }}" data-status="{{ source.status }}"{% endif %}>
+        <a class="repo-link" href="/sources/{{ source.id }}/ask">
+          <strong>{{ source.origin }}</strong>
+          <span class="status status-{{ source.status }}" data-field="status">{{ source.status }}</span>
+          <span class="repo-stage" data-field="stage">{{ source.stage or "—" }}</span>
+          <span class="repo-meta">{{ source.file_count if source.file_count is not none else "—" }} files, {{ source.chunk_count if source.chunk_count is not none else "—" }} chunks</span>
+          <span class="commit">{{ source.commit_sha or "—" }}</span>
+        </a>
+        {% if source.error_code or source.error_message %}
+        <p class="source-error">{{ source.error_code }}: {{ source.error_message }}</p>
+        {% endif %}
+        {% if source.status == "failed" %}
+        <form data-action="retry" action="/sources/{{ source.id }}/retry" method="post">
+          <button type="submit">Retry</button>
+        </form>
+        {% endif %}
+        <form data-action="delete" data-confirm="Delete this source and everything indexed from it?" action="/sources/{{ source.id }}" method="post">
+          <button type="submit">Delete</button>
+        </form>
+      </div>
+      {% endfor %}
+    </nav>
     {% if user %}
-    <form data-action="logout" action="/auth/logout" method="post">
-      <button type="submit">Sign out {{ user.email }}</button>
+    <form class="side-form" data-action="github" action="/sources/github" method="post">
+      <label>GitHub repository <input name="url" type="url" required placeholder="https://github.com/owner/repo"></label>
+      <button type="submit">Add repository</button>
     </form>
-    {% else %}
-    <a href="/auth/login">Sign in with GitHub</a>
+    <form class="side-form" data-action="upload" action="/sources/upload" method="post" enctype="multipart/form-data">
+      <label>Documents <input name="upload" type="file" required accept=".md,.markdown,.rst,.txt,.zip"></label>
+      <button type="submit">Upload documents</button>
+    </form>
     {% endif %}
-  </header>
-  <main>
+    <div class="side-foot">
+      {% if user %}
+      <form data-action="logout" action="/auth/logout" method="post">
+        <button type="submit">Sign out {{ user.email }}</button>
+      </form>
+      {% else %}
+      <a href="/auth/login">Sign in with GitHub</a>
+      {% endif %}
+    </div>
+    <p id="form-error" role="alert"></p>
+  </aside>
+  <div class="stage">
     {% block body %}{% endblock %}
-  </main>
-  <script src="/static/app.js"></script>
+  </div>
+  <script src="/static/app.js?v=2"></script>
 </body>
 </html>

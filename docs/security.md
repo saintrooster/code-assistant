@@ -53,7 +53,7 @@ flowchart LR
 | Redirects | Followed only when the target is one of those hosts. |
 | Tarball, not clone | No `git clone`, so no hooks, submodules, or LFS fetches. |
 | Commit pinning | The ref is resolved to a SHA first. The tarball for that SHA is downloaded, so content can't change between resolving and fetching. |
-| Download limits | 100 MB compressed, 5-minute timeout. |
+| Download limits | 1 GB compressed, 30-minute timeout. |
 | Credentials | GitHub requests are unauthenticated, or use one read-only app token for rate limits only. User tokens are never accepted in the MVP. |
 
 ## Extracting archives and uploads
@@ -64,11 +64,11 @@ Extraction streams entries and checks each one before keeping its content.
 | --- | --- |
 | Path | Normalize the path. Reject the whole archive for absolute paths, `..` segments, drive letters, and NUL bytes. |
 | Entry type | Only regular files. Symlinks, hard links, devices, and FIFOs are skipped. |
-| Expanded size | 1 MB per file and 50 MB of kept text in total. Expansion stops at 200 MB in total, which defeats decompression bombs. |
-| Entry count | At most 20,000 entries read, and 5,000 files kept. |
+| Expanded size | 1 GB per kept file and 1 GB of kept text in total. Expansion of files that will be indexed stops at 4 GB, which defeats decompression bombs. A skipped file does not count toward that total. |
+| Entry count | At most 200,000 entries read, and 100,000 files kept. |
 | Compression ratio | An entry that expands more than 100 times its compressed size is rejected. |
 | Uploads | Allowed extensions only. Zip uploads go through the same checks. Files must decode as UTF-8. |
-| No scratch directory | Entries are read into memory and never written to disk. Kept files are at most 1 MB each and 50 MB in total, so memory use is bounded. |
+| No scratch directory | Entries are read into memory and never written to disk. Kept files are at most 1 GB each and 1 GB in total. |
 
 ## Worker isolation
 
@@ -76,7 +76,7 @@ Extraction streams entries and checks each one before keeping its content.
 - Outbound network is limited to GitHub and the embedding provider.
 - The worker holds only the embedding API key and its own database credentials.
 - The worker never executes repository content. Parsing is done by tree-sitter grammars in the worker's own code.
-- Every job has a 15-minute wall-clock limit and memory limits.
+- Every job has a 12-hour wall-clock limit and memory limits.
 
 ## Secrets in indexed content
 

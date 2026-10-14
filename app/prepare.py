@@ -249,6 +249,22 @@ def file_type(path: str) -> tuple[FileKind, str] | None:
     return None
 
 
+def may_keep_file(
+    path: str, size: int, settings: Settings, *, allow_code: bool
+) -> bool:
+    """True when this entry might be indexed.
+
+    Pictures, binaries, and other skipped files do not count toward the
+    archive size limit, so one of them cannot fail the whole repository.
+    """
+    if not path or skip_reason(path) is not None:
+        return False
+    kind = file_type(path)
+    if kind is None or (kind[0] == "code" and not allow_code):
+        return False
+    return size <= settings.scan_max_file_bytes
+
+
 # ---------------------------------------------------------------------------
 # 4. Hiding secrets
 # ---------------------------------------------------------------------------
@@ -484,7 +500,8 @@ def read_tar_entries(
                 yield ArchiveEntry(path, "special_file")
                 continue
 
-            limits.add_expanded(member.size)
+            if may_keep_file(path, member.size, settings, allow_code=True):
+                limits.add_expanded(member.size)
             reader = TarFileReader(content, limits, compressed_position)
             yield ArchiveEntry(path, "file", member.size, reader.read_all)
             reader.skip_rest()
@@ -534,7 +551,8 @@ def read_zip_entries(data: bytes, settings: Settings) -> Iterator[ArchiveEntry]:
             path = safe_path(info.filename)
             kind = zip_entry_kind(info)
             if kind == "file":
-                limits.add_expanded(info.file_size)
+                if may_keep_file(path, info.file_size, settings, allow_code=False):
+                    limits.add_expanded(info.file_size)
                 limits.check_ratio(info.file_size, info.compress_size)
             checked.append((info, path, kind))
 
@@ -1377,15 +1395,16 @@ def build_repo_map(files: list[ScannedFile], chunks: list[Chunk]) -> str:
     """A short outline: folder tree, symbols per file, and the README opening.
 
     At most 2,000 tokens, and the same input always gives the same text.
-    When it is too long, the README is cut first, then symbols, then the tree.
+    When it is too long, symbols are cut first, then the tree. The README
+    opening stays, because it is what answers what the project is.
     """
     tree = directory_tree(files)
     symbols = symbol_list(files, chunks)
     readme = readme_opening(files)
 
-    readme = keep_what_fits(readme, lambda part: join_map(tree, symbols, part))
     symbols = keep_what_fits(symbols, lambda part: join_map(tree, part, readme))
     tree = keep_what_fits(tree, lambda part: join_map(part, symbols, readme))
+    readme = keep_what_fits(readme, lambda part: join_map(tree, symbols, part))
     return join_map(tree, symbols, readme)
 
 

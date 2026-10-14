@@ -535,6 +535,7 @@ def test_big_repository_map_fits_and_is_always_the_same() -> None:
     assert first == second
     assert count_tokens(first) <= MAX_MAP_TOKENS
     assert first.startswith("Directory:\n")
+    assert "README:\n# Title" in first
 
 
 def test_map_of_a_small_repository() -> None:

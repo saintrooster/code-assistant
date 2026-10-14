@@ -1,6 +1,7 @@
 """Answer generation against PostgreSQL, with a fake model."""
 
 from app.ask import (
+    ASSISTANT_ANSWER,
     INSUFFICIENT_MESSAGE,
     ErrorEvent,
     FinalEvent,
@@ -172,3 +173,59 @@ def test_provider_error_stores_no_citations(db) -> None:
     assert query.error_code == "unavailable"
     assert query.answer is None
     assert db.query(Citation).filter_by(query_id=query.id).count() == 0
+
+
+def test_a_question_about_the_assistant_does_not_search_the_repository(db) -> None:
+    source, _chunk_row = _ready(db)
+    llm = FakeLLM("INSUFFICIENT_EVIDENCE")
+    events, embedder = _run(
+        db,
+        source,
+        "что ты умеешь делать ? какую роль ты выполняешь?",
+        llm,
+    )
+    final = events[-1]
+    assert isinstance(final, FinalEvent)
+    assert final.status == "answered"
+    assert final.answer == ASSISTANT_ANSWER
+    assert llm.prompts == []
+    assert embedder.calls == 0
+    query = db.get(Query, final.query_id)
+    assert query.answer == ASSISTANT_ANSWER
+    assert db.query(Citation).filter_by(query_id=query.id).count() == 0
+
+
+def test_later_question_includes_this_chat_and_eval_does_not(db) -> None:
+    source, _chunk_row = _ready(db)
+    first = FakeLLM("alpha returns 1 [S1].")
+    _run(db, source, "What does alpha do?", first)
+    assert "<<<HISTORY>>>" not in first.prompts[0]
+
+    second = FakeLLM("It returns 1 [S1].")
+    _run(db, source, "Say that more simply.", second)
+    assert "What does alpha do?" in second.prompts[0]
+    assert "alpha returns 1 [S1]." in second.prompts[0]
+    assert second.prompts[0].index("<<<HISTORY>>>") < second.prompts[0].index(
+        "<<<QUESTION>>>"
+    )
+    question_block = second.prompts[0].split("<<<QUESTION>>>", 1)[1]
+    assert "Say that more simply." in question_block
+    assert "What does alpha do?" not in question_block
+    stored = db.query(Query).filter_by(question="Say that more simply.").one()
+    assert stored.question == "Say that more simply."
+
+    alone = FakeLLM("alpha returns 1 [S1].")
+    list(
+        answer_question(
+            db,
+            source,
+            "What does alpha do?",
+            settings=Settings(
+                _env_file=None, github_token=None, embedding_api_key=None
+            ),
+            embedder=FakeEmbedder(),
+            llm=alone,
+            origin="eval",
+        )
+    )
+    assert "<<<HISTORY>>>" not in alone.prompts[0]

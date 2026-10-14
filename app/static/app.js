@@ -61,21 +61,48 @@ async function readEvents(response, onEvent) {
   }
 }
 
+function scrollChat() {
+  const chat = document.querySelector("#chat");
+  if (chat) chat.scrollTop = chat.scrollHeight;
+}
+
+function keepAnswer() {
+  const final = document.querySelector("#final");
+  const stream = document.querySelector("#stream");
+  if (!final || !stream || !final.childNodes.length) return;
+  const kept = document.createElement("div");
+  kept.className = "bubble assistant";
+  while (final.firstChild) kept.appendChild(final.firstChild);
+  stream.before(kept);
+}
+
 async function ask(form) {
   const stream = document.querySelector("#stream");
   const final = document.querySelector("#final");
+  const chat = document.querySelector("#chat");
   const button = form.querySelector("button");
+  const question = String(new FormData(form).get("question") || "");
+  keepAnswer();
+  const mine = document.createElement("div");
+  mine.className = "bubble user";
+  mine.textContent = question;
+  if (chat && stream) chat.insertBefore(mine, stream);
+  const empty = document.querySelector(".empty-chat");
+  if (empty) empty.remove();
+  stream.hidden = false;
   stream.textContent = "";
-  stream.className = "stream";
+  stream.className = "bubble assistant stream";
   final.replaceChildren();
   button.disabled = true;
+  form.querySelector("#question").value = "";
   const targetPath = String(new FormData(form).get("target_path") || "").trim();
   const body = {
-    question: new FormData(form).get("question"),
+    question,
     target_path: targetPath || null,
     target_start_line: numberOrNull(new FormData(form).get("target_start_line")),
     target_end_line: numberOrNull(new FormData(form).get("target_end_line")),
   };
+  scrollChat();
   try {
     const response = await fetch(form.action, {
       method: "POST",
@@ -89,24 +116,27 @@ async function ask(form) {
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
       stream.textContent = data.message || "The question was not answered.";
-      stream.className = "answer-failed";
+      stream.className = "bubble assistant answer-failed";
       return;
     }
     await readEvents(response, (name, data) => {
       if (name === "token") {
         stream.textContent += data.text || "";
+        scrollChat();
       } else if (name === "error") {
         stream.textContent = data.message || "The question failed.";
-        stream.className = "answer-failed";
+        stream.className = "bubble assistant answer-failed";
         final.replaceChildren();
       } else if (name === "final") {
+        stream.hidden = true;
         stream.textContent = "";
         final.innerHTML = data.html || "";
+        scrollChat();
       }
     });
   } catch {
     stream.textContent = "The request failed.";
-    stream.className = "answer-failed";
+    stream.className = "bubble assistant answer-failed";
   } finally {
     button.disabled = form.dataset.ready !== "true";
   }

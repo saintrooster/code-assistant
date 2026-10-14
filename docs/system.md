@@ -237,20 +237,21 @@ Public repositories only. A private repository is reported as inaccessible.
 4. **Structure questions use a repository map.** Every prompt includes a bounded outline of the source, so "how is this project structured" has evidence that top-k chunk retrieval would not provide.
 5. **Targeted questions use scoped retrieval.** "Explain this file" loads that file's chunks in order, rather than searching the whole source by similarity.
 6. **Indexed content is untrusted.** It is delimited as data in the prompt, the model has no tools, and output is rendered without HTML or remote images. See [security.md](security.md).
-7. **No conversation memory.** Each question stands alone. Follow-ups like "explain that file" are served by selecting a citation as the target of the next question.
+7. **One chat per repository.** A question from a person includes the recent turns of that repository's conversation, so a follow-up can refer to what was just asked. Answers still have to cite retrieved spans. "Explain this" on a citation still sends that file as the target. Evaluation questions are asked alone.
 8. **Quality is measured offline before release.** A versioned golden set and retrieval traces on every query replace a live scoring service. See [evaluation.md](evaluation.md).
 
 ## Limits
 
 | Limit | Value |
 | --- | --- |
-| Compressed download or upload | 100 MB |
-| Indexed text per source | 50 MB |
-| Embedding tokens per source | 1,000,000 (`embedding_budget_tokens`). Checked after chunking, before the first embedding call. Over budget fails the source with `embedding_budget_exceeded` and the estimate. |
-| Single file | 1 MB |
-| Files per source | 5,000 |
+| Compressed download or upload | 1 GB |
+| Indexed text per source | 1 GB |
+| Embedding tokens per source | 300,000,000 (`embedding_budget_tokens`). Checked after chunking, before the first embedding call. Over budget fails the source with `embedding_budget_exceeded` and the estimate. |
+| Single file | 1 GB |
+| Files per source | 100,000 |
 | Repository map in a prompt | 2,000 tokens |
 | Retrieved context in a prompt | 12 spans, 8,000 tokens |
+| Chat history in a prompt | 8 turns, 2,000 tokens, for questions from a person |
 | Answer length | 1,500 output tokens |
 | Sources per user per day | 10 |
 | Questions per user per minute | 10 |

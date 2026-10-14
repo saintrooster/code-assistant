@@ -298,7 +298,7 @@ def test_redirect_loop_stops() -> None:
 def test_download_too_large_by_header() -> None:
     github = FakeGitHub(TARBALL)
     github.routes[TARBALL_URL] = lambda _: httpx.Response(
-        200, headers={"content-length": str(10**9)}, content=b""
+        200, headers={"content-length": str(2 * 1024**3)}, content=b""
     )
     expect_error(ScanError, "download_too_large", github.scan)
 
@@ -424,7 +424,7 @@ def test_expansion_bomb() -> None:
 
 
 def test_declared_size_is_checked_before_reading() -> None:
-    big = tar_entry(f"{TOP}/huge.bin", b"\0" * 2_000_000)
+    big = tar_entry(f"{TOP}/huge.py", b"\0" * 2_000_000)
     expect_unsafe_tar(big, archive_max_expanded_bytes=1_000_000)
 
 
@@ -435,7 +435,24 @@ def test_high_ratio_entry() -> None:
 
 def test_big_random_file_is_only_skipped() -> None:
     tarball = make_tar_gz({"README.md": b"# ok\n", "big.txt": os.urandom(3_000_000)})
-    assert scan_tarball(tarball).report.skipped["too_large"] == 1
+    settings = make_settings(scan_max_file_bytes=1_000_000)
+    assert scan_tarball(tarball, settings).report.skipped["too_large"] == 1
+
+
+def test_incompatible_file_does_not_fail_the_archive() -> None:
+    """A binary inside the repository is skipped. The rest is still indexed."""
+    blob = os.urandom(2_000_000)
+    tarball = make_tar_gz({"README.md": b"# ok\n", "weights.bin": blob})
+    settings = make_settings(archive_max_expanded_bytes=1_000)
+    result = scan_tarball(tarball, settings)
+
+    assert [file.path for file in result.files] == ["README.md"]
+    assert result.report.skipped["binary"] == 1
+
+    data = make_zip({"guide.md": b"# ok\n", "weights.bin": blob})
+    uploaded = scan_upload("docs.zip", data, settings)
+    assert [file.path for file in uploaded.files] == ["guide.md"]
+    assert uploaded.report.skipped["binary"] == 1
 
 
 def test_zip_unsafe_path() -> None:
@@ -569,7 +586,9 @@ def test_report_counts_every_skip_reason() -> None:
         "latin1.txt": "café".encode("latin-1"),
         "nul.py": b"x = 1\x00\n",
     }
-    result = scan_tarball(make_tar_gz(files))
+    result = scan_tarball(
+        make_tar_gz(files), make_settings(scan_max_file_bytes=1_000_000)
+    )
 
     assert [file.path for file in result.files] == ["README.md", "src/app.py"]
     assert result.report.skipped == {

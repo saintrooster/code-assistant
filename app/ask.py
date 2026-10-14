@@ -20,6 +20,7 @@ from app.db import (
     Query,
     QueryContext,
     Repository,
+    list_queries,
 )
 from app.providers import (
     LLM,
@@ -33,6 +34,26 @@ from app.settings import Settings, count_tokens
 INSUFFICIENT_MESSAGE = (
     "The indexed material does not provide sufficient support for an answer."
 )
+
+
+def visible_answer(text: str | None) -> str:
+    """Hide the control token. The page shows a sentence a person can read."""
+    body = (text or "").strip()
+    if body == "INSUFFICIENT_EVIDENCE":
+        return INSUFFICIENT_MESSAGE
+    if body.startswith("INSUFFICIENT_EVIDENCE"):
+        rest = body.removeprefix("INSUFFICIENT_EVIDENCE").strip()
+        if rest:
+            return f"{INSUFFICIENT_MESSAGE}\n\n{rest}"
+        return INSUFFICIENT_MESSAGE
+    if body.startswith(INSUFFICIENT_MESSAGE):
+        rest = body.removeprefix(INSUFFICIENT_MESSAGE).strip()
+        if rest.startswith("Unverified:"):
+            spoken = rest.removeprefix("Unverified:").strip()
+            if spoken:
+                return spoken
+    return body or "The question failed."
+
 
 _MARKER = re.compile(r"\[(MAP|S\d+)(?::(\d+)-(\d+))?\]")
 
@@ -158,6 +179,39 @@ def _one(
     )
 
 
+ASSISTANT_ANSWER = (
+    "Я отвечаю по одному репозиторию или по загруженным документам: "
+    "для чего проект, как им пользоваться и как устроены его части. "
+    "В ответе видно, откуда это взято. Код я не меняю."
+)
+ASSISTANT_ANSWER_EN = (
+    "I answer from one repository or from uploaded documents: "
+    "what the project is for, how to use it, and how its parts fit together. "
+    "The answer points back to the source text. I do not change code."
+)
+_ASSISTANT_QUESTION = (
+    "что ты умеешь",
+    "какую роль ты",
+    "кто ты",
+    "как ты можешь помочь",
+    "what can you",
+    "what do you do",
+    "your role",
+    "who are you",
+    "how can you help",
+)
+
+
+def assistant_answer(question: str) -> str | None:
+    """A question about this chat is not stored in the repository."""
+    text = question.casefold()
+    if not any(phrase in text for phrase in _ASSISTANT_QUESTION):
+        return None
+    if any("а" <= char <= "я" or char == "ё" for char in text):
+        return ASSISTANT_ANSWER
+    return ASSISTANT_ANSWER_EN
+
+
 PROMPT_VERSION = "1"
 
 RULES = (
@@ -178,13 +232,36 @@ def escape_untrusted(text: str) -> str:
     return text.replace("<<<", "<\\<\\<")
 
 
-def build_prompt(question: str, repo_map: str | None, chunks: list) -> Prompt:
-    """Rules, then MAP, then S1..Sn, then the question."""
+def build_prompt(
+    question: str,
+    repo_map: str | None,
+    chunks: list,
+    history: list[tuple[str, str]] | None = None,
+) -> Prompt:
+    """Rules, then MAP, then S1..Sn, then earlier turns, then the question."""
     blocks = [RULES, "", _map_block(repo_map or "")]
     for chunk in chunks:
         blocks.extend(["", _chunk_block(chunk)])
+    if history:
+        blocks.extend(["", _history_block(history)])
     blocks.extend(["", _question_block(question)])
     return Prompt(text="\n".join(blocks) + "\n", version=PROMPT_VERSION)
+
+
+def _history_block(turns: list[tuple[str, str]]) -> str:
+    """Earlier questions and answers. They explain follow-ups; they are not sources."""
+    lines = [
+        (
+            "Earlier turns are context for this conversation. "
+            "Cite only the sources above, not the history."
+        ),
+        "<<<HISTORY>>>",
+    ]
+    for earlier, answer in turns:
+        lines.append(f"User: {escape_untrusted(earlier)}")
+        lines.append(f"Assistant: {escape_untrusted(answer)}")
+    lines.append("<<<END HISTORY>>>")
+    return "\n".join(lines)
 
 
 def _map_block(repo_map: str) -> str:
@@ -357,7 +434,8 @@ def retrieve(
         )
         session.add(query)
     else:
-        query.question = question
+        # `question` here may include earlier turns for search. The chat
+        # stores only the words the person just typed.
         query.target_path = target.path if target is not None else None
         query.target_start_line = target.start_line if target is not None else None
         query.target_end_line = target.end_line if target is not None else None
@@ -407,6 +485,10 @@ def retrieve(
     send_order = _send_order(
         scope, chunks, hits, settings.retrieval_max_spans, settings.retrieval_max_tokens
     )
+    readme = _project_readme(chunks)
+    if readme:
+        readme_ids = {chunk.id for chunk in readme}
+        send_order = readme + [item for item in send_order if item.id not in readme_ids]
     for extra in send_order:
         if all(hit.chunk.id != extra.id for hit in hits):
             hits.append(_Hit(chunk=extra, fused_rank=len(hits) + 1))
@@ -692,6 +774,51 @@ def _overlaps(chunk: CodeChunk, start_line: int | None, end_line: int | None) ->
     return not starts_too_late and not ends_too_early
 
 
+def _project_readme(chunks: list[CodeChunk]) -> list[CodeChunk]:
+    """Opening of the project README, including a short usage section.
+
+    The root README wins. If the repository keeps it under docs/, that file
+    is used instead. At most four chunks and 1,200 tokens.
+    """
+    grouped: dict[str, list[CodeChunk]] = {}
+    for chunk in chunks:
+        if _is_readme(chunk.path):
+            grouped.setdefault(chunk.path, []).append(chunk)
+    if not grouped:
+        return []
+    path = min(grouped, key=_readme_rank)
+    ordered = sorted(
+        grouped[path], key=lambda chunk: (chunk.start_line, chunk.ordinal, chunk.id)
+    )
+    chosen: list[CodeChunk] = []
+    tokens = 0
+    for chunk in ordered:
+        if len(chosen) >= 4:
+            break
+        if chosen and tokens + chunk.token_count > 1_200:
+            break
+        chosen.append(chunk)
+        tokens += chunk.token_count
+    return chosen
+
+
+def _is_readme(path: str) -> bool:
+    name = path.rsplit("/", 1)[-1].lower()
+    return name in {"readme.md", "readme.markdown", "readme.rst", "readme.txt"}
+
+
+def _readme_rank(path: str) -> tuple[int, int, int, str]:
+    lowered = path.lower()
+    depth = path.count("/")
+    if depth == 0:
+        place = 0
+    elif lowered in {"docs/readme.md", "doc/readme.md"}:
+        place = 1
+    else:
+        place = 2
+    return (place, depth, len(path), path)
+
+
 def _pack(chunks: list[CodeChunk], max_spans: int, max_tokens: int) -> list[CodeChunk]:
     packed: list[CodeChunk] = []
     tokens = 0
@@ -831,11 +958,33 @@ def _events(
     query: Query,
     started: float,
 ) -> Iterator[Event]:
+    if query.origin == "user":
+        reply = assistant_answer(question)
+        if reply is not None:
+            _finish(
+                session,
+                query,
+                settings=settings,
+                status="answered",
+                reason=None,
+                answer=reply,
+                started=started,
+                first_token_ms=0,
+                usage=None,
+                prompt_version=None,
+                citations=[],
+                source=source,
+            )
+            yield TokenEvent(text=reply)
+            yield FinalEvent(query_id=query.id, status="answered", answer=reply)
+            return
+
     try:
+        history = _conversation(session, source, query, settings)
         found = retrieve(
             session,
             source,
-            question,
+            _search_text(question, history),
             target,
             settings=settings,
             embedder=embedder,
@@ -869,7 +1018,7 @@ def _events(
         )
         return
 
-    prompt = build_prompt(question, source.repo_map, found.spans)
+    prompt = build_prompt(question, source.repo_map, found.spans, history)
     sent = {
         span.label: SentSpan(
             chunk_id=span.chunk_id,
@@ -1005,6 +1154,48 @@ def _location(item: StoredCitation, source: Repository) -> SourceLocation:
         end_line=item.end_line,
         permalink=permalink,
     )
+
+
+def _conversation(
+    session: Session, source: Repository, query: Query, settings: Settings
+) -> list[tuple[str, str]]:
+    """Earlier answers in this repository's chat, oldest first, within the budget."""
+    if query.origin != "user":
+        return []
+    rows = [
+        row
+        for row in list_queries(session, source.owner_id, source.id)
+        if row.id != query.id
+        and row.origin == "user"
+        and row.status in ("answered", "insufficient")
+        and row.answer
+    ]
+    chosen: list[tuple[str, str]] = []
+    used = 0
+    for row in reversed(rows):
+        if len(chosen) >= settings.chat_history_turns:
+            break
+        answer = row.answer or ""
+        cost = count_tokens(row.question) + count_tokens(answer)
+        if chosen and used + cost > settings.chat_history_tokens:
+            break
+        if not chosen and cost > settings.chat_history_tokens:
+            room = settings.chat_history_tokens - count_tokens(row.question)
+            if room <= 0:
+                break
+            answer = answer[: room * 4]
+        chosen.append((row.question, answer))
+        used += count_tokens(row.question) + count_tokens(answer)
+    chosen.reverse()
+    return chosen
+
+
+def _search_text(question: str, history: list[tuple[str, str]]) -> str:
+    """Search with the latest questions as well, so a short follow-up still finds code."""
+    prior = [earlier for earlier, _answer in history[-3:]]
+    if not prior:
+        return question
+    return "\n".join([*prior, question])
 
 
 def _millis(started: float, moment: float | None) -> int | None:

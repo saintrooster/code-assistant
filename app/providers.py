@@ -235,8 +235,11 @@ class LLM:
         body = {
             "model": self._settings.llm_model,
             "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": max_output_tokens,
+            "max_completion_tokens": max_output_tokens,
             "temperature": 0,
+            # Luna can spend the output budget on hidden reasoning. This chat
+            # needs the words of the answer, so reasoning stays off.
+            "reasoning_effort": "none",
             "stream": True,
             "stream_options": {"include_usage": True},
         }

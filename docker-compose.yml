@@ -15,3 +15,39 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
+
+  # The browser opens this. Inside the container the database host is
+  # "postgres", not localhost.
+  site:
+    build: .
+    command:
+      - python
+      - docker/start.py
+      - streamlit
+      - run
+      - streamlit_app.py
+      - --server.address=0.0.0.0
+      - --server.port=8501
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://pr1:pr1@postgres:5432/pr1
+      APP_BASE_URL: http://localhost:8501
+    ports:
+      - "8501:8501"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    build: .
+    command: ["python", "docker/start.py", "python", "-m", "app.prepare"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://pr1:pr1@postgres:5432/pr1
+    depends_on:
+      postgres:
+        condition: service_healthy

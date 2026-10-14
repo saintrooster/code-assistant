@@ -28,7 +28,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markdown_it import MarkdownIt
 from pydantic import BaseModel
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.datastructures import MutableHeaders
 from starlette.middleware.sessions import SessionMiddleware
@@ -43,6 +43,8 @@ from app.ask import (
     github_permalink,
 )
 from app.db import (
+    Citation,
+    CodeChunk,
     Repository,
     User,
     create_job,
@@ -180,19 +182,19 @@ class GitHubOAuth:
         self._settings = settings
         self._transport = transport
 
-    def authorize_url(self, state: str) -> str:
+    def authorize_url(self, state: str, redirect_uri: str | None = None) -> str:
         query = urlencode(
             {
                 "client_id": self._settings.github_oauth_client_id,
-                "redirect_uri": self._redirect(),
+                "redirect_uri": redirect_uri or self._redirect(),
                 "scope": "read:user user:email",
                 "state": state,
             }
         )
         return f"https://github.com/login/oauth/authorize?{query}"
 
-    def email_for_code(self, code: str) -> str:
-        token = self._token(code)
+    def email_for_code(self, code: str, redirect_uri: str | None = None) -> str:
+        token = self._token(code, redirect_uri)
         with httpx.Client(transport=self._transport, timeout=30.0) as client:
             user = client.get(
                 "https://api.github.com/user",
@@ -211,7 +213,7 @@ class GitHubOAuth:
         login = str(body.get("login") or body.get("id") or "user")
         return f"{login}@users.noreply.github.com"
 
-    def _token(self, code: str) -> str:
+    def _token(self, code: str, redirect_uri: str | None = None) -> str:
         secret = self._settings.github_oauth_client_secret
         if secret is None or not secret.get_secret_value():
             raise OAuthError("oauth_not_configured", "GitHub OAuth is not configured")
@@ -222,7 +224,7 @@ class GitHubOAuth:
                     "client_id": self._settings.github_oauth_client_id,
                     "client_secret": secret.get_secret_value(),
                     "code": code,
-                    "redirect_uri": self._redirect(),
+                    "redirect_uri": redirect_uri or self._redirect(),
                 },
                 headers={"Accept": "application/json"},
             )
@@ -381,6 +383,7 @@ def register_pages(app: FastAPI) -> None:
             if signed_in is None:
                 return RedirectResponse("/auth/login", status_code=302)
             user = account(signed_in)
+            sources = _sidebar(db, signed_in.id)
             source = get_source(db, signed_in.id, source_id)
             if source is None:
                 return page(
@@ -388,15 +391,20 @@ def register_pages(app: FastAPI) -> None:
                     "missing.html",
                     status_code=404,
                     user=user,
+                    sources=sources,
                     message="Source not found.",
                     title="Not found",
                 )
             shown = _source_out(db, signed_in.id, source)
+            turns = _conversation(db, signed_in.id, source)
         return page(
             request,
             "ask.html",
             user=user,
+            sources=sources,
+            active_id=shown.id,
             source=shown,
+            turns=turns,
             question="Explain this." if path else "",
             target_path=path,
             target_start=start,
@@ -419,6 +427,7 @@ def register_pages(app: FastAPI) -> None:
             if signed_in is None:
                 return RedirectResponse("/auth/login", status_code=302)
             user = account(signed_in)
+            sources = _sidebar(db, signed_in.id)
             source = get_source(db, signed_in.id, source_id)
             if source is None:
                 return page(
@@ -426,6 +435,7 @@ def register_pages(app: FastAPI) -> None:
                     "missing.html",
                     status_code=404,
                     user=user,
+                    sources=sources,
                     message="Source not found.",
                     title="Not found",
                 )
@@ -436,6 +446,7 @@ def register_pages(app: FastAPI) -> None:
                     "missing.html",
                     status_code=404,
                     user=user,
+                    sources=sources,
                     message="File not found.",
                     title="Not found",
                 )
@@ -456,6 +467,8 @@ def register_pages(app: FastAPI) -> None:
             request,
             "view.html",
             user=user,
+            sources=sources,
+            active_id=source_id,
             source_id=source_id,
             path=file_path,
             text=text,
@@ -465,6 +478,76 @@ def register_pages(app: FastAPI) -> None:
         )
 
     app.mount("/static", StaticFiles(directory=str(_ROOT / "static")), name="static")
+
+
+def _sidebar(db: Session, owner_id: uuid.UUID) -> list:
+    return [_source_out(db, owner_id, source) for source in list_sources(db, owner_id)]
+
+
+def _conversation(
+    db: Session, owner_id: uuid.UUID, source: Repository
+) -> list[SimpleNamespace]:
+    """Past questions in this repository, ready to draw as chat bubbles."""
+    turns = []
+    for query in list_queries(db, owner_id, source.id):
+        if query.origin != "user" or query.status not in (
+            "answered",
+            "insufficient",
+            "failed",
+        ):
+            continue
+        if query.status == "failed":
+            html = render_template(
+                "answer.html",
+                status="failed",
+                message=query.error_code or "The question failed.",
+                sources=[],
+            )
+        else:
+            html = render_final(
+                source.id,
+                query.status,
+                query.answer or "",
+                _stored_sources(db, source, query.id),
+            )
+        turns.append(SimpleNamespace(question=query.question, html=html))
+    return turns
+
+
+def _stored_sources(db: Session, source: Repository, query_id: uuid.UUID) -> list:
+    citations = db.scalars(
+        select(Citation).where(Citation.query_id == query_id).order_by(Citation.ordinal)
+    )
+    locations = []
+    for item in citations:
+        chunk = db.get(CodeChunk, item.chunk_id) if item.chunk_id else None
+        path = chunk.path if chunk is not None else None
+        permalink = None
+        if (
+            item.kind == "span"
+            and source.source_kind == "github"
+            and path
+            and item.start_line is not None
+            and item.end_line is not None
+        ):
+            permalink = github_permalink(
+                source.origin,
+                source.commit_sha,
+                path,
+                item.start_line,
+                item.end_line,
+            )
+        locations.append(
+            SimpleNamespace(
+                path=path,
+                symbol_name=chunk.symbol_name if chunk is not None else None,
+                section_title=chunk.section_title if chunk is not None else None,
+                start_line=item.start_line,
+                end_line=item.end_line,
+                permalink=permalink,
+            )
+        )
+    return locations
 
 
 def _listed(source_id: uuid.UUID, sources: list) -> list[SimpleNamespace]:

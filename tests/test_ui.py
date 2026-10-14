@@ -56,7 +56,7 @@ def test_each_source_status_renders_its_details() -> None:
     assert "not_found: Repository not found." in page
     assert page.count(">Retry<") == 1
     assert 'data-confirm="Delete this source and everything indexed from it?"' in page
-    assert 'src="/static/app.js"' in page
+    assert 'src="/static/app.js?v=2"' in page
     assert "<script>" not in page
     assert "text-embedding-3-small" not in page
 

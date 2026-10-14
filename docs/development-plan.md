@@ -46,7 +46,7 @@ The first full workflow works in the browser after task 8: add a source, wait fo
 | Database | PostgreSQL 16 with pgvector, SQLAlchemy 2, psycopg 3, Alembic |
 | Code parsing | tree-sitter with Python, TypeScript, and JavaScript grammars |
 | Markdown rendering | `markdown-it-py` with HTML disabled, sanitized with `nh3` |
-| Web UI | Jinja2 templates with plain JavaScript |
+| Web UI | Streamlit. The left column lists repositories; the right side is the chat. |
 | Auth | GitHub OAuth, signed session cookies |
 | Tests and lint | pytest, Ruff |
 
@@ -100,7 +100,7 @@ Every task has the same sections:
 
 - Write to the database, call embedding or LLM providers, or know about users and jobs.
 - Use `git clone`, follow links in archives, or execute anything from the repository.
-- Write extracted files to disk. Entries are read into memory: each kept file is at most 1 MB and all kept text at most 50 MB, so no scratch directory is needed.
+- Write extracted files to disk. Entries are read into memory: each kept file is at most 1 GB and all kept text at most 1 GB, so no scratch directory is needed.
 - Request any host other than `api.github.com` and `codeload.github.com`.
 - Log file content or tokens.
 
@@ -144,7 +144,7 @@ URL and download:
 3. Accept only `https://github.com/{owner}/{repo}` with optional `/tree/{ref}` and an optional trailing `.git` or `/`. Owner and repo match `[A-Za-z0-9._-]+`. Everything else raises `invalid_url`.
 4. Resolve the commit SHA through `api.github.com`. Download from `codeload.github.com` using the SHA. Build both URLs from parsed parts only.
 5. Follow redirects only to those two hosts.
-6. Stop downloading at 100 MB compressed with `download_too_large`. Overall timeout 5 minutes.
+6. Stop downloading at 1 GB compressed with `download_too_large`. Overall timeout 30 minutes.
 7. Map GitHub 404 to `not_found` (message: "repository not found or not public"), an unknown ref to `ref_not_found`, rate-limit responses to `github_rate_limited`, 5xx to `github_unavailable`.
 8. An optional GitHub token from settings is sent when present and never logged.
 
@@ -154,15 +154,15 @@ Extraction:
 10. Strip the tarball's top-level folder, so paths are relative to the repository root.
 11. Reject the whole archive with `unsafe_archive` for absolute paths, `..` segments, drive letters, or NUL bytes in a path.
 12. Skip symlinks, hard links, devices, and directories.
-13. Stop with `unsafe_archive` after 20,000 entries, after 200 MB of expanded data, or when one entry expands more than 100 times its compressed size.
+13. Stop with `unsafe_archive` after 200,000 entries, after 4 GB of expanded data from files that may be indexed, or when one entry expands more than 100 times its compressed size. A skipped file does not count toward the expanded-data limit.
 14. A single uploaded `.md`, `.markdown`, `.rst`, or `.txt` file is treated as a one-file archive. Other upload types raise `unsupported_upload`.
 
 Filtering:
 
-15. Skip, and count by reason: `.git`, dependency folders (`node_modules`, `vendor`, `.venv`, `venv`, `__pycache__`), build output (`dist`, `build`, `target`, `out`), binaries and images by extension, archives, lockfiles, minified files (`*.min.js`, `*.min.css`), files over 1 MB, and files that are not valid UTF-8.
+15. Skip, and count by reason: `.git`, dependency folders (`node_modules`, `vendor`, `.venv`, `venv`, `__pycache__`), build output (`dist`, `build`, `target`, `out`), binaries and images by extension, archives, lockfiles, minified files (`*.min.js`, `*.min.css`), files over 1 GB, and files that are not valid UTF-8. A skipped file does not fail the source.
 16. Skip credential files: `.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `credentials*.json`, `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`.
 17. Keep files with known code extensions and documentation files (`.md`, `.markdown`, `.rst`, `.txt`). Set `file_kind` and `language` from the extension.
-18. Raise `no_indexable_files` if nothing is kept, `too_many_files` above 5,000 kept files, and `too_much_text` above 50 MB of kept text.
+18. Raise `no_indexable_files` if nothing is kept, `too_many_files` above 100,000 kept files, and `too_much_text` above 1 GB of kept text.
 
 Redaction:
 
@@ -350,7 +350,7 @@ Module `app/db.py`: SQLAlchemy models, Alembic migrations, and access functions 
 9. On `ScanError` or another permanent error: job `failed`, source `failed` with `error_code` and `error_message`.
 10. On a transient error: if attempts remain, re-queue as a new attempt; otherwise fail as permanent.
 11. Reaper: every 30 seconds, re-queue or fail jobs with an expired lease, using the same attempt rule.
-12. Wall-clock limit of 15 minutes per attempt.
+12. Wall-clock limit of 12 hours per attempt.
 13. Embedding API key only from settings, never logged.
 
 ### Done when
@@ -532,7 +532,7 @@ Tests against a fixture source in PostgreSQL, using `FakeEmbedder`:
 
 1. Session cookie is signed, `HttpOnly`, `Secure`, and `SameSite=Lax`. State-changing requests are protected against CSRF.
 2. Every source endpoint uses the owner-scoped access functions from task 3 and returns 404 for another user's source.
-3. GitHub URLs are validated with `parse_github_url`. Uploads are checked for extension and the 100 MB size limit, then stored in `source_upload`.
+3. GitHub URLs are validated with `parse_github_url`. Uploads are checked for extension and the 1 GB size limit, then stored in `source_upload`.
 4. At most 10 new sources per user per day and one indexing job per user at a time.
 5. Retry is allowed only for `failed` sources and queues the next attempt.
 6. Questions: up to 2,000 characters, an optional target path and line range, at most 10 per user per minute, and only for `ready` sources.
@@ -561,7 +561,7 @@ Tests against a fixture source in PostgreSQL, using `FakeEmbedder`:
 - Sources page: the list with status, forms to add a GitHub URL or upload files, polling while indexing, retry and delete actions.
 - Question page for one source: question box, streamed answer, then the final answer with citations next to their sentences and a list of sources.
 - Source viewer: the cited lines as plain text with line numbers and a GitHub link.
-- An "Explain this" action on each source that asks the next question about that file or range. This is how follow-ups work without conversation history.
+- An "Explain this" action on each source that asks the next question about that file or range. A person's later questions in that repository also include the recent turns of the chat.
 - A notice, before the first source, naming the providers that will receive the content.
 
 **What it must not do**

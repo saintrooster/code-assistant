@@ -1,5 +1,7 @@
 """Answer model client: retry before the first token, never reveal the key."""
 
+import json
+
 import httpx
 import pytest
 from pydantic import SecretStr
@@ -47,6 +49,10 @@ def test_retries_429_before_a_token() -> None:
     assert len(calls) == 2
     assert slept == [0.5]
     assert b"tools" not in calls[0].content
+    sent = json.loads(calls[0].content)
+    assert sent["model"] == "gpt-6-luna"
+    assert sent["reasoning_effort"] == "none"
+    assert sent["max_completion_tokens"] == 1500
     assert calls[0].headers["authorization"] == f"Bearer {KEY}"
 
 

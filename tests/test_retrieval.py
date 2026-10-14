@@ -471,3 +471,69 @@ def test_no_chunk_from_another_source(db) -> None:
     assert mine.id in ids
     assert theirs.id not in ids
     assert isinstance(theirs.id, uuid.UUID)
+
+
+def test_root_readme_is_sent_when_search_misses_it(db) -> None:
+    source = _source(db)
+    readme = _chunk(
+        db,
+        source,
+        "README.md",
+        "# Spec Kit\n\nA toolkit for specifications.\n",
+        file_kind="documentation",
+        language="markdown",
+        embedding=FAR,
+    )
+    other = _chunk(
+        db,
+        source,
+        "docs/other.md",
+        "Community extensions.\n",
+        file_kind="documentation",
+        language="markdown",
+        embedding=QUESTION_VECTOR,
+    )
+    result = _ask(db, source, "what is this repository?")
+    assert result.spans[0].chunk_id == readme.id
+    assert result.spans[0].label == "S1"
+    assert other.id in {span.chunk_id for span in result.spans}
+
+
+def test_docs_readme_is_sent_when_the_root_readme_is_absent(db) -> None:
+    source = _source(db)
+    intro = _chunk(
+        db,
+        source,
+        "docs/README.md",
+        "Hunt down social media accounts by username.\n",
+        start_line=1,
+        end_line=4,
+        file_kind="documentation",
+        language="markdown",
+        embedding=FAR,
+        ordinal=1,
+    )
+    usage = _chunk(
+        db,
+        source,
+        "docs/README.md",
+        "To search for one user: sherlock user123\n",
+        start_line=46,
+        end_line=50,
+        file_kind="documentation",
+        language="markdown",
+        embedding=FAR,
+        ordinal=2,
+    )
+    catalog = _chunk(
+        db,
+        source,
+        "sherlock_project/resources/data.json",
+        '{"osu!": {"url": "https://osu.ppy.sh/users/{}"}}\n',
+        file_kind="code",
+        language="json",
+        embedding=QUESTION_VECTOR,
+    )
+    result = _ask(db, source, "explain how to use this")
+    assert [span.chunk_id for span in result.spans[:2]] == [intro.id, usage.id]
+    assert catalog.id in {span.chunk_id for span in result.spans}
