@@ -1,24 +1,25 @@
-"""Tests for app/chunking.py (task 2).
+"""Tests for app/pipeline/chunking.py (task 2).
 
 The sample files live in the SAMPLES dictionary below instead of a folder.
 """
 
 import pytest
 
-from app.chunking import (
+from app.prepare import (
     MAX_CHUNK_TOKENS,
     MAX_MAP_TOKENS,
     MAX_README_TOKENS,
     WINDOW_LINES,
     WINDOW_OVERLAP,
     Chunk,
+    ScannedFile,
     build_repo_map,
     chunk_file,
-    count_tokens,
+    file_type,
     split_identifiers,
     split_lines,
 )
-from app.scanner import ScannedFile, file_type
+from app.settings import count_tokens
 
 # ---------------------------------------------------------------------------
 # Sample files

@@ -8,10 +8,11 @@ Examples:
 import sys
 from pathlib import Path
 
-from app.chunking import build_repo_map, chunk_file
-from app.scanner import (
+from app.prepare import (
     ScanError,
     TransientScanError,
+    build_repo_map,
+    chunk_file,
     parse_github_url,
     scan_github,
     scan_upload,

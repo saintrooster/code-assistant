@@ -2,7 +2,7 @@
 
 The MVP is built in 10 tasks. Each task is self-contained and written so it can be handed to a developer or an AI assistant as is.
 
-Behavior is defined in [02-requirements.md](02-requirements.md) and [architecture/](architecture/system.md). This plan says in what order to build it and what each piece must and must not do.
+Behavior is defined in [02-requirements.md](02-requirements.md) and [system.md](system.md). This plan says in what order to build it and what each piece must and must not do.
 
 ## Task list
 
@@ -50,7 +50,7 @@ The first full workflow works in the browser after task 8: add a source, wait fo
 | Auth | GitHub OAuth, signed session cookies |
 | Tests and lint | pytest, Ruff |
 
-Task 1 records this table as `docs/adr/001-stack.md`. Libraries outside this table are added only when a task requires them.
+Task 1 records this table as `docs/stack.md`. Libraries outside this table are added only when a task requires them.
 
 ## How to hand a task to an AI assistant
 
@@ -84,7 +84,7 @@ Every task has the same sections:
 
 **Goal:** Turn a GitHub URL or an uploaded documentation file into a list of safe, filtered, redacted text files, plus a report of what was skipped and why.
 
-**Read first:** [security.md](architecture/security.md), sections "Fetching repositories", "Extracting archives and uploads", and "Secrets in indexed content"; [ingestion.md](architecture/ingestion.md), sections "Input" and "What is indexed".
+**Read first:** [security.md](security.md), sections "Fetching repositories", "Extracting archives and uploads", and "Secrets in indexed content"; [ingestion.md](ingestion.md), sections "Input" and "What is indexed".
 
 ### Analysis
 
@@ -114,7 +114,7 @@ Every task has the same sections:
 
 ### Interface
 
-File `app/scanner.py`.
+File `app/prepare.py`.
 
 | Name | Kind | Purpose |
 | --- | --- | --- |
@@ -137,7 +137,7 @@ Error codes: `invalid_url`, `not_found`, `ref_not_found`, `download_too_large`, 
 Project setup, needed once:
 
 1. `requirements.txt` with dependencies and `pytest.ini` with pytest config (Ruff uses its defaults). A `app/settings.py` built on Pydantic settings holding every limit below. `.env.example` without real values.
-2. `docs/adr/001-stack.md` with the stack table.
+2. `docs/stack.md` with the stack table.
 
 URL and download:
 
@@ -186,7 +186,7 @@ Redaction:
 
 **Goal:** Split scanned files into chunks with exact line ranges and symbol or section names, and build a short outline of the whole repository.
 
-**Read first:** [ingestion.md](architecture/ingestion.md), sections "Chunk boundaries" and "Repository map"; [query.md](architecture/query.md), section "Generation contract", for how chunks are shown to the model.
+**Read first:** [ingestion.md](ingestion.md), sections "Chunk boundaries" and "Repository map"; [query.md](query.md), section "Generation contract", for how chunks are shown to the model.
 
 ### Analysis
 
@@ -214,7 +214,7 @@ Redaction:
 
 ### Interface
 
-File `app/chunking.py`.
+File `app/prepare.py`.
 
 | Name | Kind | Purpose |
 | --- | --- | --- |
@@ -251,7 +251,7 @@ File `app/chunking.py`.
 
 **Goal:** Create the full schema with migrations, and a data-access layer that cannot read another user's data.
 
-**Read first:** [data-model.md](architecture/data-model.md); [security.md](architecture/security.md), section "Access control".
+**Read first:** [data-model.md](data-model.md); [security.md](security.md), section "Access control".
 
 ### Analysis
 
@@ -276,7 +276,7 @@ File `app/chunking.py`.
 
 ### Interface
 
-Module `app/db/`: SQLAlchemy models, Alembic migrations, and access functions grouped by record, for example `get_source(session, owner_id, source_id)`, `list_sources(session, owner_id)`, `delete_source(session, owner_id, source_id)`. Every function that reads source-owned data takes `owner_id`, except worker functions that operate on a claimed job id.
+Module `app/db.py`: SQLAlchemy models, Alembic migrations, and access functions grouped by record, for example `get_source(session, owner_id, source_id)`, `list_sources(session, owner_id)`, `delete_source(session, owner_id, source_id)`. Every function that reads source-owned data takes `owner_id`, except worker functions that operate on a claimed job id.
 
 ### Requirements
 
@@ -304,7 +304,7 @@ Module `app/db/`: SQLAlchemy models, Alembic migrations, and access functions gr
 
 **Goal:** A worker process that takes queued sources and makes them `ready` by running scan, chunk, embed, and map, and that never leaves a source stuck or half-indexed.
 
-**Read first:** [ingestion.md](architecture/ingestion.md), sections "Job execution", "Stages", and "Failure behavior"; [system.md](architecture/system.md), section "Source states".
+**Read first:** [ingestion.md](ingestion.md), sections "Job execution", "Stages", and "Failure behavior"; [system.md](system.md), section "Source states".
 
 ### Analysis
 
@@ -334,9 +334,8 @@ Module `app/db/`: SQLAlchemy models, Alembic migrations, and access functions gr
 
 | Name | Purpose |
 | --- | --- |
-| `app/providers/embeddings.py` | `embed(texts) -> EmbeddingBatch` with vectors, model, token count. Retries 429, 5xx, and timeouts with backoff. `FakeEmbedder` for tests. |
-| `app/worker/main.py` | `python -m app.worker` runs the loop and the reaper. Stops cleanly on interrupt. |
-| `app/worker/pipeline.py` | `run_index_job(job_id)`: the stages, as plain functions that are easy to test. |
+| `app/providers.py` | `embed(texts) -> EmbeddingBatch` with vectors, model, token count. Retries 429, 5xx, and timeouts with backoff. `FakeEmbedder` for tests. |
+| `app/prepare.py` | `python -m app.prepare` runs the loop and the reaper, and `run_index_job` performs the stages. |
 
 ### Requirements
 
@@ -366,7 +365,7 @@ Module `app/db/`: SQLAlchemy models, Alembic migrations, and access functions gr
 
 **Goal:** For one question and one `ready` source, choose the chunks to send to the model, and record every candidate.
 
-**Read first:** [query.md](architecture/query.md), sections "Scope resolution", "Retrieval", and "Evidence gate"; [data-model.md](architecture/data-model.md), section "QueryContext".
+**Read first:** [query.md](query.md), sections "Scope resolution", "Retrieval", and "Evidence gate"; [data-model.md](data-model.md), section "QueryContext".
 
 ### Analysis
 
@@ -394,7 +393,7 @@ Module `app/db/`: SQLAlchemy models, Alembic migrations, and access functions gr
 
 ### Interface
 
-Module `app/query/retrieval.py`: `retrieve(session, source, question, target) -> RetrievalResult`, with the labelled chunks, the retrieval mode, whether the gate fired, and the trace rows to store.
+Module `app/ask.py`: `retrieve(session, source, question, target) -> RetrievalResult`, with the labelled chunks, the retrieval mode, whether the gate fired, and the trace rows to store.
 
 ### Requirements
 
@@ -427,7 +426,7 @@ Tests against a fixture source in PostgreSQL, using `FakeEmbedder`:
 
 **Goal:** Turn a question and retrieved chunks into a streamed answer whose citations are all verified.
 
-**Read first:** [query.md](architecture/query.md), sections "Generation contract", "Citation validation", and "Response"; [security.md](architecture/security.md), section "Prompt injection".
+**Read first:** [query.md](query.md), sections "Generation contract", "Citation validation", and "Response"; [security.md](security.md), section "Prompt injection".
 
 ### Analysis
 
@@ -457,10 +456,8 @@ Tests against a fixture source in PostgreSQL, using `FakeEmbedder`:
 
 | Name | Purpose |
 | --- | --- |
-| `app/providers/llm.py` | `stream(prompt, max_output_tokens)` yields tokens and returns usage. `FakeLLM` returns scripted answers. |
-| `app/query/prompt.py` | `build_prompt(question, repo_map, chunks) -> Prompt` and `PROMPT_VERSION`. |
-| `app/query/citations.py` | `validate(answer_text, sent_labels) -> ValidatedAnswer`. |
-| `app/query/answer.py` | `answer_question(session, source, question, target)` yields `token`, `final`, and `error` events and stores everything. |
+| `app/providers.py` | `stream(prompt, max_output_tokens)` yields tokens and returns usage. `FakeLLM` returns scripted answers. |
+| `app/ask.py` | `build_prompt`, `validate`, and `answer_question(session, source, question, target)`. |
 
 ### Requirements
 
@@ -491,7 +488,7 @@ Tests against a fixture source in PostgreSQL, using `FakeEmbedder`:
 
 **Goal:** The HTTP API: sign-in, source management, questions with streamed answers, and source inspection, with ownership and limits on every endpoint.
 
-**Read first:** [system.md](architecture/system.md), sections "Components" and "Limits"; [security.md](architecture/security.md), sections "Access control", "Rendering", and "Limits and cost"; [query.md](architecture/query.md), sections "Request" and "Failure behavior".
+**Read first:** [system.md](system.md), sections "Components" and "Limits"; [security.md](security.md), sections "Access control", "Rendering", and "Limits and cost"; [query.md](query.md), sections "Request" and "Failure behavior".
 
 ### Analysis
 
@@ -555,7 +552,7 @@ Tests against a fixture source in PostgreSQL, using `FakeEmbedder`:
 
 **Goal:** Browser screens for the whole workflow: add a source, follow indexing, ask questions, read the streamed answer, and open the cited code.
 
-**Read first:** [system.md](architecture/system.md), section "Runtime paths"; [security.md](architecture/security.md), sections "Rendering" and "Data handling".
+**Read first:** [system.md](system.md), section "Runtime paths"; [security.md](security.md), sections "Rendering" and "Data handling".
 
 ### Analysis
 
@@ -603,7 +600,7 @@ Tests against a fixture source in PostgreSQL, using `FakeEmbedder`:
 
 **Goal:** Measure answer quality on a fixed set of labelled questions, calibrate the evidence gate, and block releases that get worse.
 
-**Read first:** [evaluation.md](architecture/evaluation.md).
+**Read first:** [evaluation.md](evaluation.md).
 
 ### Analysis
 
@@ -650,7 +647,7 @@ Tests against a fixture source in PostgreSQL, using `FakeEmbedder`:
 
 **Goal:** Run the system safely in a staging environment, verify the performance targets, and be able to see cost and failures without logging user content.
 
-**Read first:** [security.md](architecture/security.md), sections "Worker isolation" and "Data handling"; [02-requirements.md](02-requirements.md), NFR-001.
+**Read first:** [security.md](security.md), sections "Worker isolation" and "Data handling"; [02-requirements.md](02-requirements.md), NFR-001.
 
 ### Analysis
 

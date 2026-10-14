@@ -1,4 +1,4 @@
-"""Tests for app/scanner.py (task 1).
+"""Tests for app/pipeline/scanner.py (task 1).
 
 GitHub is faked: FakeGitHub answers the three URLs the scanner uses, so the
 tests never touch the network. The last test uses the real GitHub and runs
@@ -15,7 +15,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from app.scanner import (
+from app.prepare import (
     GitHubRef,
     ScanError,
     TransientScanError,

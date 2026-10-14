@@ -1,10 +1,22 @@
 """Answer generation against PostgreSQL, with a fake model."""
 
-from app.db.models import Citation, Query, QueryContext
-from app.providers.embeddings import FakeEmbedder
-from app.providers.llm import FakeLLM, LLMError
-from app.query.answer import ErrorEvent, FinalEvent, TokenEvent, answer_question
-from app.query.citations import INSUFFICIENT_MESSAGE
+from app.ask import (
+    INSUFFICIENT_MESSAGE,
+    ErrorEvent,
+    FinalEvent,
+    TokenEvent,
+    answer_question,
+)
+from app.db import (
+    Citation,
+    Query,
+    QueryContext,
+)
+from app.providers import (
+    FakeEmbedder,
+    FakeLLM,
+    LLMError,
+)
 from app.settings import Settings
 from tests.test_retrieval import QUESTION_VECTOR, _chunk, _source
 

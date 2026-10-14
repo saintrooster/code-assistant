@@ -1,6 +1,6 @@
 """Answer HTML drops scripts, images, and links that are not GitHub."""
 
-from app.api.html import render_answer
+from app.web import render_answer
 
 
 def test_script_image_and_foreign_link_are_harmless() -> None:

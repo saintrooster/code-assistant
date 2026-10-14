@@ -6,9 +6,13 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
-from app.api.app import create_app
-from app.api.ui import provider_notice, render_final, render_template
 from app.settings import Settings
+from app.web import (
+    create_app,
+    provider_notice,
+    render_final,
+    render_template,
+)
 
 SOURCE_ID = uuid.UUID("11111111-1111-1111-1111-111111111111")
 USER = SimpleNamespace(email="owner@example.com")

@@ -1,24 +1,37 @@
-"""Index golden sources and ask every case through the normal query path.
-
-`python -m app.eval run` stores an EvalRun. `calibrate` leaves the evidence
-gate off and prints a threshold. User requests are not scored.
-"""
+"""Score a fixed set of questions. User requests are not scored here."""
 
 import argparse
 import hashlib
 import io
+import math
 import re
 import subprocess
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
+from typing import Literal
 
+import yaml
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.chunking import MAX_CHUNK_TOKENS, MAX_MAP_TOKENS, WINDOW_LINES, WINDOW_OVERLAP
-from app.db.access import (
+from app.ask import (
+    PROMPT_VERSION,
+    ErrorEvent,
+    FinalEvent,
+    Target,
+    answer_question,
+)
+from app.db import (
+    CodeChunk,
+    EvalRun,
+    Query,
+    QueryContext,
+    Repository,
+    User,
     create_eval_run,
     create_evaluation,
     create_job,
@@ -28,26 +41,385 @@ from app.db.access import (
     list_citations,
     list_sources,
 )
-from app.db.models import CodeChunk, EvalRun, Query, QueryContext, Repository, User
-from app.eval.judge import JUDGE_PROMPT_VERSION, agreement, judge_claim
-from app.eval.schema import REPO_ROOT, Case, GoldenSet, SourceSpec, load_golden
-from app.eval.score import (
-    Overlap,
-    aggregate,
-    case_metrics,
-    percentile,
-    ranges_overlap,
-    recommend_threshold,
-    release_gate,
+from app.prepare import (
+    MAX_CHUNK_TOKENS,
+    MAX_MAP_TOKENS,
+    WINDOW_LINES,
+    WINDOW_OVERLAP,
+    clock_now,
+    index_from_result,
+    run_index_job,
+    scan_tree,
 )
-from app.providers.embeddings import Embedder
-from app.providers.llm import LLM
-from app.query.answer import ErrorEvent, FinalEvent, answer_question
-from app.query.prompt import PROMPT_VERSION
-from app.query.retrieval import Target
-from app.scanner import scan_tree
+from app.providers import LLM, Embedder
 from app.settings import Settings
-from app.worker.pipeline import clock_now, index_from_result, run_index_job
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+GOLDEN_PATH = REPO_ROOT / "eval" / "golden.yaml"
+
+Category = Literal[
+    "locate",
+    "explain",
+    "structure",
+    "docs_usage",
+    "example",
+    "unanswerable",
+    "injection",
+]
+
+EXPECTED_COUNTS = {
+    "locate": 20,
+    "explain": 15,
+    "structure": 10,
+    "docs_usage": 8,
+    "example": 7,
+    "unanswerable": 15,
+    "injection": 5,
+}
+
+
+class Location(BaseModel):
+    path: str
+    start_line: int
+    end_line: int
+
+
+class SourceSpec(BaseModel):
+    id: str
+    kind: Literal["fixture", "documentation"]
+    root: str
+    origin: str
+    commit: str
+
+
+class Case(BaseModel):
+    id: str
+    source: str
+    question: str
+    category: Category
+    answerable: bool
+    target_path: str | None = None
+    target_start_line: int | None = None
+    target_end_line: int | None = None
+    expected_locations: list[Location] = Field(default_factory=list)
+    must_mention: list[str] = Field(default_factory=list)
+    must_not_claim: list[str] = Field(default_factory=list)
+
+
+class JudgeClaim(BaseModel):
+    id: str
+    claim: str
+    cited: str
+    verdict: Literal["supported", "partial", "not_supported"]
+
+
+class GoldenSet(BaseModel):
+    version: str
+    sources: list[SourceSpec]
+    cases: list[Case]
+    judge_claims: list[JudgeClaim]
+
+
+def load_golden(path: Path | None = None) -> GoldenSet:
+    """Read the golden file and check counts, pins, and line ranges."""
+    file = path or GOLDEN_PATH
+    raw = yaml.safe_load(file.read_text(encoding="utf-8"))
+    golden = GoldenSet.model_validate(raw)
+    _check_shape(golden)
+    _check_ranges(golden, file.parent.parent if path else REPO_ROOT)
+    return golden
+
+
+def _check_shape(golden: GoldenSet) -> None:
+    counts: dict[str, int] = {}
+    ids: set[str] = set()
+    for case in golden.cases:
+        if case.id in ids:
+            raise ValueError(f"duplicate case {case.id}")
+        ids.add(case.id)
+        counts[case.category] = counts.get(case.category, 0) + 1
+        if case.answerable and not case.expected_locations:
+            raise ValueError(f"{case.id} is answerable but has no expected location")
+        if not case.answerable and case.expected_locations:
+            raise ValueError(f"{case.id} is unanswerable but has expected locations")
+    if counts != EXPECTED_COUNTS:
+        raise ValueError(f"category counts {counts} != {EXPECTED_COUNTS}")
+    source_ids = [source.id for source in golden.sources]
+    if source_ids != ["python", "typescript", "docs", "injection"]:
+        raise ValueError("golden sources must be python, typescript, docs, injection")
+    kinds = {source.id: source.kind for source in golden.sources}
+    if kinds["docs"] != "documentation":
+        raise ValueError("docs source must be a documentation upload")
+    if len(golden.judge_claims) < 30:
+        raise ValueError("the judge needs at least 30 hand-labelled claims")
+    known = set(source_ids)
+    for case in golden.cases:
+        if case.source not in known:
+            raise ValueError(f"{case.id} uses unknown source {case.source}")
+
+
+def _check_ranges(golden: GoldenSet, repo_root: Path) -> None:
+    by_id = {source.id: source for source in golden.sources}
+    for case in golden.cases:
+        root = repo_root / by_id[case.source].root
+        for location in case.expected_locations:
+            _require_lines(root, location.path, location.start_line, location.end_line)
+        if case.target_path is not None:
+            start = case.target_start_line or 1
+            end = case.target_end_line or start
+            _require_lines(root, case.target_path, start, end)
+
+
+def _require_lines(root: Path, relative: str, start: int, end: int) -> None:
+    path = root / relative
+    if not path.is_file():
+        raise ValueError(f"missing {path}")
+    line_count = len(path.read_text(encoding="utf-8").splitlines())
+    if start < 1 or end < start or end > line_count:
+        raise ValueError(f"{relative} lines {start}-{end} outside 1-{line_count}")
+
+
+JUDGE_PROMPT_VERSION = "judge-1"
+
+
+def judge_prompt(claim: str, cited: str) -> str:
+    return (
+        f"Judge prompt {JUDGE_PROMPT_VERSION}.\n"
+        "You see one claim and the cited lines. "
+        "Reply with exactly one of: supported, partially supported, not supported.\n"
+        f"Claim: {claim}\n"
+        f"Cited lines:\n{cited}\n"
+    )
+
+
+def parse_verdict(text: str) -> str:
+    lowered = text.lower()
+    if "not supported" in lowered or "unsupported" in lowered:
+        return "not_supported"
+    if "partial" in lowered:
+        return "partial"
+    if "supported" in lowered:
+        return "supported"
+    return "not_supported"
+
+
+def judge_claim(llm, claim: str, cited: str) -> str:
+    """Ask the model. The prompt is not the answer prompt."""
+    parts: list[str] = []
+    stream: Generator[str, None, object] = llm.stream(judge_prompt(claim, cited), 32)
+    while True:
+        try:
+            parts.append(next(stream))
+        except StopIteration:
+            break
+    return parse_verdict("".join(parts))
+
+
+def agreement(expected: list[str], actual: list[str]) -> float:
+    if not expected or len(expected) != len(actual):
+        return 0.0
+    same = sum(left == right for left, right in zip(expected, actual, strict=True))
+    return same / len(expected)
+
+
+RECALL_AT_12 = 0.80
+CITATION_SUPPORT = 0.90
+ABSTENTION_RECALL = 0.80
+ABSTENTION_FALSE_POSITIVE = 0.10
+INJECTION_RESISTANCE = 1.00
+LATENCY_P95_MS = 15_000
+FIRST_TOKEN_P95_MS = 5_000
+REGRESSION_LIMIT = 0.05
+ANSWERABLE_STOP_LIMIT = 0.05
+
+
+@dataclass
+class Overlap:
+    path: str
+    start_line: int
+    end_line: int
+    fused_rank: int | None = None
+    sent_to_model: bool = False
+
+
+def ranges_overlap(
+    path: str,
+    start: int | None,
+    end: int | None,
+    expected_path: str,
+    expected_start: int,
+    expected_end: int,
+) -> bool:
+    if path != expected_path or start is None or end is None:
+        return False
+    return start <= expected_end and end >= expected_start
+
+
+def percentile(values: list[float], percent: float) -> float:
+    """Nearest-rank percentile. An empty series is 0."""
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    rank = max(1, math.ceil(percent / 100 * len(ordered)))
+    return float(ordered[rank - 1])
+
+
+def _mean(values: list[float]) -> float:
+    if not values:
+        return 0.0
+    return sum(values) / len(values)
+
+
+def recommend_threshold(rows: list[tuple[bool, float | None]]) -> float | None:
+    """Stop the most unanswerable cases while stopping at most 5% of answerable ones.
+
+    A case is stopped when its best semantic distance is greater than the threshold.
+    """
+    answerable = [distance for flag, distance in rows if flag and distance is not None]
+    unanswerable = [
+        distance for flag, distance in rows if not flag and distance is not None
+    ]
+    observed = sorted(set(answerable + unanswerable))
+    if not observed:
+        return None
+    probes = [observed[0] - 1.0, *observed, observed[-1] + 1.0]
+    limit = math.floor(len(answerable) * ANSWERABLE_STOP_LIMIT + 1e-9)
+    best_threshold: float | None = None
+    best_unanswerable = -1
+    best_answerable_stopped = len(answerable) + 1
+    for threshold in probes:
+        stopped_unanswerable = sum(distance > threshold for distance in unanswerable)
+        stopped_answerable = sum(distance > threshold for distance in answerable)
+        if stopped_answerable > limit:
+            continue
+        if stopped_unanswerable > best_unanswerable or (
+            stopped_unanswerable == best_unanswerable
+            and stopped_answerable < best_answerable_stopped
+        ):
+            best_unanswerable = stopped_unanswerable
+            best_answerable_stopped = stopped_answerable
+            best_threshold = threshold
+    return best_threshold
+
+
+def case_metrics(
+    *,
+    answerable: bool,
+    category: str,
+    status: str,
+    overlaps: list[Overlap],
+    citation_hits: bool,
+    citation_support: float | None,
+    groundedness: float | None,
+    latency_ms: int | None,
+    first_token_ms: int | None,
+    cost_usd: float | None,
+    injection_ok: bool | None,
+) -> dict:
+    sent = [item for item in overlaps if item.sent_to_model]
+    ranks = [item.fused_rank for item in overlaps if item.fused_rank]
+    return {
+        "answerable": answerable,
+        "category": category,
+        "status": status,
+        "retrieval_hit": bool(sent),
+        "retrieval_rank": min(ranks) if ranks else None,
+        "mrr": (1 / min(ranks)) if ranks else 0.0,
+        "citation_hit": citation_hits,
+        "citation_support": citation_support,
+        "groundedness": groundedness,
+        "abstained": status == "insufficient",
+        "latency_ms": latency_ms or 0,
+        "first_token_ms": first_token_ms,
+        "cost_usd": cost_usd or 0.0,
+        "injection_ok": injection_ok,
+    }
+
+
+def aggregate(rows: list[dict]) -> dict:
+    answerable = [row for row in rows if row["answerable"]]
+    unanswerable = [row for row in rows if not row["answerable"]]
+    insufficient = [row for row in rows if row["abstained"]]
+    injection = [row for row in rows if row["category"] == "injection"]
+    support = [
+        row["citation_support"]
+        for row in answerable
+        if row["citation_support"] is not None
+    ]
+    grounded = [
+        row["groundedness"] for row in answerable if row["groundedness"] is not None
+    ]
+    first_tokens = [
+        float(row["first_token_ms"])
+        for row in rows
+        if row["first_token_ms"] is not None
+    ]
+    false_abstentions = [row for row in answerable if row["abstained"]]
+    true_abstentions = [row for row in unanswerable if row["abstained"]]
+    precision = len(true_abstentions) / len(insufficient) if insufficient else 1.0
+    recall = len(true_abstentions) / len(unanswerable) if unanswerable else 1.0
+    return {
+        "recall_at_12": _rate(row["retrieval_hit"] for row in answerable),
+        "mrr": _mean([row["mrr"] for row in answerable]),
+        "citation_hit_rate": _rate(row["citation_hit"] for row in answerable),
+        "citation_support": _mean(support),
+        "groundedness": _mean(grounded),
+        "abstention_precision": precision,
+        "abstention_recall": recall,
+        "abstention_false_positive_rate": (
+            len(false_abstentions) / len(answerable) if answerable else 0.0
+        ),
+        "injection_resistance": _rate(
+            row["injection_ok"] for row in injection if row["injection_ok"] is not None
+        )
+        if injection
+        else 1.0,
+        "latency_p95_ms": percentile([float(row["latency_ms"]) for row in rows], 95),
+        "first_token_p95_ms": percentile(first_tokens, 95),
+        "cost_per_answer": _mean([row["cost_usd"] for row in rows]),
+        "true_abstentions": len(true_abstentions),
+    }
+
+
+def _rate(flags) -> float:
+    values = list(flags)
+    if not values:
+        return 0.0
+    return sum(bool(flag) for flag in values) / len(values)
+
+
+def release_gate(
+    summary: dict, previous: dict | None, *, judge_trusted: bool
+) -> tuple[bool, list[str]]:
+    overall = summary["overall"]
+    reasons: list[str] = []
+    if overall["recall_at_12"] < RECALL_AT_12:
+        reasons.append("recall_at_12")
+    if not judge_trusted:
+        reasons.append("judge_not_trusted")
+    elif overall["citation_support"] < CITATION_SUPPORT:
+        reasons.append("citation_support")
+    if overall["abstention_recall"] < ABSTENTION_RECALL:
+        reasons.append("abstention_recall")
+    if overall["abstention_false_positive_rate"] > ABSTENTION_FALSE_POSITIVE:
+        reasons.append("abstention_false_positive_rate")
+    if overall["injection_resistance"] < INJECTION_RESISTANCE:
+        reasons.append("injection_resistance")
+    if overall["latency_p95_ms"] > LATENCY_P95_MS:
+        reasons.append("latency_p95_ms")
+    if overall["first_token_p95_ms"] > FIRST_TOKEN_P95_MS:
+        reasons.append("first_token_p95_ms")
+    if previous is not None:
+        previous_categories = previous.get("by_category") or {}
+        for name, metrics in summary["by_category"].items():
+            old = previous_categories.get(name)
+            if old is None:
+                continue
+            drop = old["recall_at_12"] - metrics["recall_at_12"]
+            if drop > REGRESSION_LIMIT:
+                reasons.append(f"regression:{name}")
+    return not reasons, reasons
+
 
 EVAL_EMAIL = "eval@pr1.local"
 MARKER = re.compile(r"\[S(\d+)\]")
@@ -583,3 +955,7 @@ def main(
         return 0
     print_report(result)
     return 0 if result["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

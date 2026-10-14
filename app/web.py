@@ -1,16 +1,22 @@
-"""Sign-in, sources, streamed questions, and plain-text inspection."""
+"""The pages and the HTTP API."""
 
-# FastAPI reads Depends() and File() from argument defaults.
 # ruff: noqa: B008
 
 import json
+import re
 import secrets
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import datetime, timedelta, timezone
-from pathlib import PurePosixPath
+from html import escape
+from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
+from urllib.parse import urlencode, urlparse
 
 import anyio
+import httpx
+import nh3
+import uvicorn
 from fastapi import Depends, FastAPI, File, Request, UploadFile
 from fastapi.responses import (
     JSONResponse,
@@ -18,15 +24,27 @@ from fastapi.responses import (
     RedirectResponse,
     StreamingResponse,
 )
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from markdown_it import MarkdownIt
 from pydantic import BaseModel
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
+from starlette.datastructures import MutableHeaders
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.api.excerpt import numbered_excerpt
-from app.api.oauth import GitHubOAuth, OAuthError
-from app.api.ui import ContentSecurityPolicy, register_pages, render_final
-from app.db.access import (
+from app.ask import (
+    ErrorEvent,
+    Event,
+    FinalEvent,
+    Target,
+    TokenEvent,
+    answer_question,
+    github_permalink,
+)
+from app.db import (
+    Repository,
+    User,
     create_job,
     create_source,
     create_upload,
@@ -38,14 +56,461 @@ from app.db.access import (
     list_queries,
     list_sources,
 )
-from app.db.models import Repository, User
-from app.providers.embeddings import Embedder
-from app.providers.llm import LLM
-from app.query.answer import ErrorEvent, Event, FinalEvent, TokenEvent, answer_question
-from app.query.citations import github_permalink
-from app.query.retrieval import Target
-from app.scanner import ScanError, parse_github_url
+from app.prepare import (
+    ScanError,
+    parse_github_url,
+)
+from app.providers import LLM, Embedder
 from app.settings import Settings
+
+
+def numbered_excerpt(
+    text: str, start: int | None, end: int | None, context: int
+) -> tuple[str, int, int]:
+    """Clamp the range to the file and include a few lines of context on each side."""
+    lines = text.splitlines()
+    total = max(len(lines), 1)
+    first = 1 if start is None else start
+    last = total if end is None else end
+    first = min(max(first, 1), total)
+    last = min(max(last, first), total)
+    view_from = max(1, first - context)
+    view_to = min(total, last + context)
+    numbered = [
+        f"{number}|{lines[number - 1]}" if number <= len(lines) else f"{number}|"
+        for number in range(view_from, view_to + 1)
+    ]
+    return "\n".join(numbered) + "\n", first, last
+
+
+_MARKDOWN = MarkdownIt("commonmark", {"html": False, "linkify": False})
+_MARKDOWN.disable(["image"])
+
+_TAGS = {
+    "p",
+    "br",
+    "ul",
+    "ol",
+    "li",
+    "code",
+    "pre",
+    "strong",
+    "em",
+    "a",
+    "blockquote",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "hr",
+}
+
+
+def render_answer(markdown: str) -> str:
+    """Markdown with HTML disabled, then a sanitizer. Images are dropped."""
+    rendered = _MARKDOWN.render(markdown or "")
+    clean = nh3.clean(
+        rendered,
+        tags=_TAGS,
+        attributes={"a": {"href"}},
+        url_schemes={"https"},
+        link_rel="noopener noreferrer",
+    )
+    return _github_links_only(clean)
+
+
+def _github_links_only(html: str) -> str:
+    pieces: list[str] = []
+    cursor = 0
+    lower = html.lower()
+    while True:
+        start = lower.find("<a ", cursor)
+        if start < 0:
+            pieces.append(html[cursor:])
+            break
+        open_end = lower.find(">", start)
+        close = lower.find("</a>", open_end)
+        if open_end < 0 or close < 0:
+            pieces.append(html[cursor:])
+            break
+        pieces.append(html[cursor:start])
+        tag = html[start : open_end + 1]
+        body = html[open_end + 1 : close]
+        href = _href(tag)
+        if href and _is_github(href):
+            pieces.append(html[start : close + 4])
+        else:
+            pieces.append(body)
+        cursor = close + 4
+    return "".join(pieces)
+
+
+def _href(tag: str) -> str | None:
+    marker = 'href="'
+    start = tag.lower().find(marker)
+    if start < 0:
+        return None
+    value_at = start + len(marker)
+    end = tag.find('"', value_at)
+    if end < 0:
+        return None
+    return tag[value_at:end]
+
+
+def _is_github(href: str) -> bool:
+    parsed = urlparse(href)
+    return parsed.scheme == "https" and parsed.hostname == "github.com"
+
+
+class OAuthError(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class GitHubOAuth:
+    """Exchange a GitHub code for the user's email address."""
+
+    def __init__(
+        self, settings: Settings, *, transport: httpx.BaseTransport | None = None
+    ) -> None:
+        self._settings = settings
+        self._transport = transport
+
+    def authorize_url(self, state: str) -> str:
+        query = urlencode(
+            {
+                "client_id": self._settings.github_oauth_client_id,
+                "redirect_uri": self._redirect(),
+                "scope": "read:user user:email",
+                "state": state,
+            }
+        )
+        return f"https://github.com/login/oauth/authorize?{query}"
+
+    def email_for_code(self, code: str) -> str:
+        token = self._token(code)
+        with httpx.Client(transport=self._transport, timeout=30.0) as client:
+            user = client.get(
+                "https://api.github.com/user",
+                headers=_headers(token),
+            )
+            emails = client.get(
+                "https://api.github.com/user/emails",
+                headers=_headers(token),
+            )
+        if user.status_code >= 400:
+            raise OAuthError("github_rejected", "GitHub did not return the user")
+        body = user.json()
+        email = _primary_email(emails.json() if emails.status_code < 400 else [])
+        if email:
+            return email
+        login = str(body.get("login") or body.get("id") or "user")
+        return f"{login}@users.noreply.github.com"
+
+    def _token(self, code: str) -> str:
+        secret = self._settings.github_oauth_client_secret
+        if secret is None or not secret.get_secret_value():
+            raise OAuthError("oauth_not_configured", "GitHub OAuth is not configured")
+        with httpx.Client(transport=self._transport, timeout=30.0) as client:
+            response = client.post(
+                "https://github.com/login/oauth/access_token",
+                data={
+                    "client_id": self._settings.github_oauth_client_id,
+                    "client_secret": secret.get_secret_value(),
+                    "code": code,
+                    "redirect_uri": self._redirect(),
+                },
+                headers={"Accept": "application/json"},
+            )
+        if response.status_code >= 400:
+            raise OAuthError("github_rejected", "GitHub rejected the sign-in code")
+        token = str(response.json().get("access_token") or "")
+        if not token:
+            raise OAuthError("github_rejected", "GitHub did not return an access token")
+        return token
+
+    def _redirect(self) -> str:
+        return self._settings.app_base_url.rstrip("/") + "/auth/callback"
+
+
+def _headers(token: str) -> dict[str, str]:
+    return {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "pr1",
+    }
+
+
+def _primary_email(payload: object) -> str | None:
+    if not isinstance(payload, list):
+        return None
+    verified = [row for row in payload if isinstance(row, dict) and row.get("verified")]
+    for row in verified:
+        if row.get("primary") and row.get("email"):
+            return str(row["email"])
+    for row in verified:
+        if row.get("email"):
+            return str(row["email"])
+    return None
+
+
+_ROOT = Path(__file__).resolve().parent
+templates = Jinja2Templates(directory=str(_ROOT / "templates"))
+
+CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self'; "
+    "img-src 'self'; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+
+
+class ContentSecurityPolicy:
+    """Attach the page policy. No inline scripts, and images only from this host."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_policy(message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["content-security-policy"] = CSP
+            await send(message)
+
+        await self.app(scope, receive, send_with_policy)
+
+
+def provider_notice(settings: Settings) -> str:
+    """Name the providers that receive file contents and questions."""
+    embed_host = (
+        urlparse(settings.embedding_base_url).netloc or settings.embedding_base_url
+    )
+    answer_host = urlparse(settings.llm_base_url).netloc or settings.llm_base_url
+    return (
+        "Indexed file contents and questions are sent to the embedding provider "
+        f"{settings.embedding_model} ({embed_host}) and the answer provider "
+        f"{settings.llm_model} ({answer_host})."
+    )
+
+
+def render_template(name: str, **context: object) -> str:
+    context.setdefault("csrf", "")
+    context.setdefault("user", None)
+    context.setdefault("title", "Sources")
+    return templates.env.get_template(name).render(**context)
+
+
+def render_final(source_id: uuid.UUID, status: str, answer: str, sources: list) -> str:
+    """Server HTML for a finished answer. Insufficient answers list no sources."""
+    shown = [] if status == "insufficient" else _listed(source_id, sources)
+    linked = [] if status == "insufficient" else sources
+    body = _link_citations(render_answer(answer), source_id, linked)
+    return render_template(
+        "answer.html", status=status, body=body, sources=shown, message=""
+    )
+
+
+def register_pages(app: FastAPI) -> None:
+    from app.db import User, get_file_by_path, get_source, list_sources
+
+    def page(request: Request, name: str, status_code: int = 200, **context: object):
+        context.setdefault("csrf", request.session.get("csrf", ""))
+        context.setdefault("user", None)
+        context.setdefault("title", "Sources")
+        return templates.TemplateResponse(
+            request, name, context, status_code=status_code
+        )
+
+    def current_user(request: Request, db) -> User | None:
+        raw = request.session.get("user_id")
+        if not raw:
+            return None
+        try:
+            user_id = uuid.UUID(str(raw))
+        except ValueError:
+            return None
+        user = db.get(User, user_id)
+        return user if isinstance(user, User) else None
+
+    def account(user: User) -> SimpleNamespace:
+        # Copy the fields the template needs before the database session closes.
+        return SimpleNamespace(email=user.email)
+
+    @app.get("/")
+    def sources_page(request: Request):
+        user = None
+        sources = []
+        if request.session.get("user_id"):
+            with _session(app) as db:
+                signed_in = current_user(request, db)
+                if signed_in is not None:
+                    user = account(signed_in)
+                    sources = [
+                        _source_out(db, signed_in.id, source)
+                        for source in list_sources(db, signed_in.id)
+                    ]
+        notice = provider_notice(app.state.settings) if user and not sources else None
+        return page(request, "sources.html", user=user, sources=sources, notice=notice)
+
+    @app.get("/sources/{source_id}/ask")
+    def ask_page(
+        request: Request,
+        source_id: uuid.UUID,
+        path: str = "",
+        start: int | None = None,
+        end: int | None = None,
+    ):
+        if not request.session.get("user_id"):
+            return RedirectResponse("/auth/login", status_code=302)
+        with _session(app) as db:
+            signed_in = current_user(request, db)
+            if signed_in is None:
+                return RedirectResponse("/auth/login", status_code=302)
+            user = account(signed_in)
+            source = get_source(db, signed_in.id, source_id)
+            if source is None:
+                return page(
+                    request,
+                    "missing.html",
+                    status_code=404,
+                    user=user,
+                    message="Source not found.",
+                    title="Not found",
+                )
+            shown = _source_out(db, signed_in.id, source)
+        return page(
+            request,
+            "ask.html",
+            user=user,
+            source=shown,
+            question="Explain this." if path else "",
+            target_path=path,
+            target_start=start,
+            target_end=end,
+            title=shown.origin,
+        )
+
+    @app.get("/sources/{source_id}/view")
+    def view_page(
+        request: Request,
+        source_id: uuid.UUID,
+        path: str,
+        start: int | None = None,
+        end: int | None = None,
+    ):
+        if not request.session.get("user_id"):
+            return RedirectResponse("/auth/login", status_code=302)
+        with _session(app) as db:
+            signed_in = current_user(request, db)
+            if signed_in is None:
+                return RedirectResponse("/auth/login", status_code=302)
+            user = account(signed_in)
+            source = get_source(db, signed_in.id, source_id)
+            if source is None:
+                return page(
+                    request,
+                    "missing.html",
+                    status_code=404,
+                    user=user,
+                    message="Source not found.",
+                    title="Not found",
+                )
+            stored = get_file_by_path(db, signed_in.id, source.id, path)
+            if stored is None:
+                return page(
+                    request,
+                    "missing.html",
+                    status_code=404,
+                    user=user,
+                    message="File not found.",
+                    title="Not found",
+                )
+            file_path = stored.path
+            text, first, last = numbered_excerpt(
+                stored.text,
+                start,
+                end,
+                app.state.settings.inspection_context_lines,
+            )
+            permalink = None
+            if source.source_kind == "github":
+                permalink = github_permalink(
+                    source.origin, source.commit_sha, file_path, first, last
+                )
+        query = urlencode({"path": file_path, "start": first, "end": last})
+        return page(
+            request,
+            "view.html",
+            user=user,
+            source_id=source_id,
+            path=file_path,
+            text=text,
+            permalink=permalink,
+            explain_url=f"/sources/{source_id}/ask?{query}",
+            title=file_path,
+        )
+
+    app.mount("/static", StaticFiles(directory=str(_ROOT / "static")), name="static")
+
+
+def _listed(source_id: uuid.UUID, sources: list) -> list[SimpleNamespace]:
+    listed = []
+    for source in sources:
+        listed.append(
+            SimpleNamespace(
+                path=source.path,
+                symbol_name=source.symbol_name,
+                section_title=source.section_title,
+                start_line=source.start_line,
+                end_line=source.end_line,
+                permalink=source.permalink,
+                viewer=_viewer_href(source_id, source),
+            )
+        )
+    return listed
+
+
+def _viewer_href(source_id: uuid.UUID, source) -> str | None:
+    if not source.path:
+        return None
+    pairs = [("path", source.path)]
+    if source.start_line:
+        pairs.append(("start", source.start_line))
+    if source.end_line:
+        pairs.append(("end", source.end_line))
+    return f"/sources/{source_id}/view?{urlencode(pairs)}"
+
+
+def _link_citations(html: str, source_id: uuid.UUID, sources: list) -> str:
+    by_ordinal = {source.ordinal: source for source in sources}
+
+    def replace(match) -> str:
+        source = by_ordinal.get(int(match.group(1)))
+        href = _viewer_href(source_id, source) if source is not None else None
+        if href is None:
+            return match.group(0)
+        return f'<a href="{escape(href, quote=True)}">{match.group(0)}</a>'
+
+    return re.sub(r"\[S(\d+)\]", replace, html)
+
+
+# FastAPI reads Depends() and File() from argument defaults.
+# ruff: noqa: B008
+
 
 UPLOAD_EXTENSIONS = {".md", ".markdown", ".rst", ".txt", ".zip"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -558,3 +1023,11 @@ def _sse(event: Event, source_id: uuid.UUID | None = None) -> str:
         )
         name = "final"
     return f"event: {name}\ndata: {json.dumps(payload)}\n\n"
+
+
+def main() -> None:
+    uvicorn.run(create_app(), host="127.0.0.1", port=8000)
+
+
+if __name__ == "__main__":
+    main()

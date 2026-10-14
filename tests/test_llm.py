@@ -4,7 +4,10 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from app.providers.llm import LLM, LLMError
+from app.providers import (
+    LLM,
+    LLMError,
+)
 from app.settings import Settings
 
 KEY = "sk-secret-value"

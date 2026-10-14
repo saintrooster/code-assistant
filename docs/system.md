@@ -255,7 +255,7 @@ Public repositories only. A private repository is reported as inaccessible.
 | Sources per user per day | 10 |
 | Questions per user per minute | 10 |
 
-Limits are configuration values. Exceeding an ingestion limit fails the source with an error that names the limit. The performance targets are NFR-001 in [02-requirements.md](../02-requirements.md).
+Limits are configuration values. Exceeding an ingestion limit fails the source with an error that names the limit. The performance targets are NFR-001 in [02-requirements.md](02-requirements.md).
 
 ## Requirement coverage
 

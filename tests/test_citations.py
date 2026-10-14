@@ -4,7 +4,7 @@ import uuid
 
 import pytest
 
-from app.query.citations import (
+from app.ask import (
     INSUFFICIENT_MESSAGE,
     SentSpan,
     github_permalink,

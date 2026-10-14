@@ -6,7 +6,10 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from app.providers.embeddings import Embedder, EmbeddingError
+from app.providers import (
+    Embedder,
+    EmbeddingError,
+)
 from app.settings import Settings
 
 KEY = "sk-secret-value"

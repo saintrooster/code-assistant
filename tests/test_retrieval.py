@@ -2,11 +2,22 @@
 
 import uuid
 
-from app.chunking import count_tokens, split_identifiers
-from app.db.models import CodeChunk, File, Query, QueryContext, Repository, User
-from app.providers.embeddings import FakeEmbedder
-from app.query.retrieval import Target, extract_identifiers, retrieve
-from app.settings import Settings
+from app.ask import (
+    Target,
+    extract_identifiers,
+    retrieve,
+)
+from app.db import (
+    CodeChunk,
+    File,
+    Query,
+    QueryContext,
+    Repository,
+    User,
+)
+from app.prepare import split_identifiers
+from app.providers import FakeEmbedder
+from app.settings import Settings, count_tokens
 
 QUESTION_VECTOR = [0.1, 0.2, 0.3, 0.0]
 FAR = [1.0, 0.0, 0.0, 0.0]

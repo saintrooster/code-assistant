@@ -10,12 +10,14 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.api.app import create_app
-from app.api.oauth import OAuthError
-from app.db.models import IndexJob, Query, Repository
-from app.providers.embeddings import FakeEmbedder
-from app.providers.llm import FakeLLM
+from app.db import (
+    IndexJob,
+    Query,
+    Repository,
+)
+from app.providers import FakeEmbedder, FakeLLM
 from app.settings import Settings
+from app.web import OAuthError, create_app
 from tests.test_retrieval import QUESTION_VECTOR, _chunk
 
 REJECTED_URLS = [

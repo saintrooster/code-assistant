@@ -8,11 +8,24 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.orm import sessionmaker
 
-from app.db.models import CodeChunk, File, IndexJob, Repository, SourceUpload, User
-from app.providers.embeddings import FakeEmbedder
+from app.db import (
+    CodeChunk,
+    File,
+    IndexJob,
+    Repository,
+    SourceUpload,
+    User,
+)
+from app.prepare import (
+    claim_next_job,
+    clock_now,
+    main,
+    reap_expired,
+    run_index_job,
+    serve,
+)
+from app.providers import FakeEmbedder
 from app.settings import Settings
-from app.worker.main import main, serve
-from app.worker.pipeline import claim_next_job, clock_now, reap_expired, run_index_job
 
 SOURCE = "# Alpha\n\nalpha text here\n\n# Beta\n\nbeta text here\n"
 
@@ -346,5 +359,5 @@ def test_main_returns_on_interrupt(monkeypatch) -> None:
     def interrupted(*_args, **_kwargs):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("app.worker.main.serve", interrupted)
+    monkeypatch.setattr("app.prepare.serve", interrupted)
     assert main() == 0

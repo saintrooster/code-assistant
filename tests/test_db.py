@@ -8,8 +8,19 @@ from alembic import command
 from sqlalchemy import create_engine, delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 
-from app.db import access
-from app.db.access import (
+import app.db as access
+from app.db import (
+    Citation,
+    CodeChunk,
+    EvalRun,
+    Evaluation,
+    File,
+    IndexJob,
+    Query,
+    QueryContext,
+    Repository,
+    SourceUpload,
+    User,
     add_citation,
     add_query_context,
     create_chunk,
@@ -41,19 +52,6 @@ from app.db.access import (
     list_queries,
     list_query_contexts,
     list_sources,
-)
-from app.db.models import (
-    Citation,
-    CodeChunk,
-    EvalRun,
-    Evaluation,
-    File,
-    IndexJob,
-    Query,
-    QueryContext,
-    Repository,
-    SourceUpload,
-    User,
 )
 from tests.database import alembic_config, public_tables, recreate_database
 

@@ -10,7 +10,7 @@ Create Date: 2026-10-04
 
 from alembic import op
 
-from app.db.models import Base
+from app.db import Base
 
 revision = "0001"
 down_revision = None

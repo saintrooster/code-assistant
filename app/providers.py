@@ -1,8 +1,4 @@
-"""Answer model. The API key comes from settings and is never logged.
-
-The request has no tools and no other network access. Retries happen only
-before the first token.
-"""
+"""The two models: numbers for search, and the text of an answer."""
 
 import json
 import time
@@ -12,8 +8,150 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, SecretStr
 
-from app.chunking import count_tokens
-from app.settings import Settings
+from app.settings import Settings, count_tokens
+
+RETRY_STATUSES = {429, 500, 502, 503, 504}
+
+
+class EmbeddingError(Exception):
+    """The embedding provider refused or never answered.
+
+    retryable is True for 429, 5xx, and timeouts, and False for a 400.
+    """
+
+    def __init__(self, code: str, message: str, *, retryable: bool) -> None:
+        super().__init__(f"{code}: {message}")
+        self.code = code
+        self.message = message
+        self.retryable = retryable
+
+
+class EmbeddingBatch(BaseModel):
+    vectors: list[list[float]]
+    model: str
+    token_count: int
+
+
+class Embedder:
+    """Calls an OpenAI-compatible embeddings endpoint."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        transport: httpx.BaseTransport | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._settings = settings
+        self._transport = transport
+        self._sleep = sleep
+
+    def embed(self, texts: list[str]) -> EmbeddingBatch:
+        key = self._settings.embedding_api_key
+        if key is None or not key.get_secret_value():
+            raise EmbeddingError(
+                "missing_api_key",
+                "embedding API key is not configured",
+                retryable=False,
+            )
+        delay = 0.5
+        last: EmbeddingError | None = None
+        for attempt in range(self._settings.transient_max_retries):
+            try:
+                return self._once(texts, key)
+            except EmbeddingError as error:
+                if (
+                    not error.retryable
+                    or attempt + 1 == self._settings.transient_max_retries
+                ):
+                    raise
+                last = error
+                self._sleep(delay)
+                delay *= 2
+        raise last or EmbeddingError("unavailable", "embedding failed", retryable=True)
+
+    def _once(self, texts: list[str], key: SecretStr) -> EmbeddingBatch:
+        url = self._settings.embedding_base_url.rstrip("/") + "/embeddings"
+        timeout = self._settings.embedding_timeout_seconds
+        try:
+            with httpx.Client(transport=self._transport, timeout=timeout) as client:
+                response = client.post(
+                    url,
+                    headers={"Authorization": f"Bearer {key.get_secret_value()}"},
+                    json={"model": self._settings.embedding_model, "input": texts},
+                )
+        except httpx.TimeoutException as error:
+            raise EmbeddingError(
+                "timeout", "embedding request timed out", retryable=True
+            ) from error
+        except httpx.TransportError as error:
+            raise EmbeddingError(
+                "unavailable", "embedding provider is unreachable", retryable=True
+            ) from error
+        if response.status_code in RETRY_STATUSES:
+            raise EmbeddingError(
+                "unavailable",
+                f"embedding provider returned status {response.status_code}",
+                retryable=True,
+            )
+        if response.status_code >= 400:
+            raise EmbeddingError(
+                "rejected",
+                f"embedding provider returned status {response.status_code}",
+                retryable=False,
+            )
+        return _batch(response.json(), len(texts))
+
+
+class FakeEmbedder:
+    """Deterministic vectors for tests. No network and no API key."""
+
+    def __init__(
+        self,
+        *,
+        fail_times: int = 0,
+        permanent: bool = False,
+        fail_after: int | None = None,
+    ) -> None:
+        self.fail_times = fail_times
+        self.permanent = permanent
+        self.fail_after = fail_after
+        self.calls = 0
+        self.model = "fake-embedder"
+
+    def embed(self, texts: list[str]) -> EmbeddingBatch:
+        self.calls += 1
+        if self.fail_after is not None and self.calls > self.fail_after:
+            raise EmbeddingError("rejected", "stopped after a batch", retryable=False)
+        if self.fail_times > 0:
+            self.fail_times -= 1
+            raise EmbeddingError(
+                "unavailable",
+                "temporary embedding failure",
+                retryable=not self.permanent,
+            )
+        vectors = [[0.1, 0.2, 0.3, float(index)] for index in range(len(texts))]
+        return EmbeddingBatch(
+            vectors=vectors,
+            model=self.model,
+            token_count=sum(count_tokens(text) for text in texts),
+        )
+
+
+def _batch(payload: dict[str, Any], expected: int) -> EmbeddingBatch:
+    rows = sorted(payload.get("data") or [], key=lambda row: row.get("index", 0))
+    vectors = [list(row["embedding"]) for row in rows]
+    if len(vectors) != expected or any(not vector for vector in vectors):
+        raise EmbeddingError(
+            "rejected",
+            "embedding provider returned the wrong number of vectors",
+            retryable=False,
+        )
+    usage = payload.get("usage") or {}
+    token_count = int(usage.get("total_tokens") or 0)
+    model = str(payload.get("model") or "")
+    return EmbeddingBatch(vectors=vectors, model=model, token_count=token_count)
+
 
 RETRY_STATUSES = {429, 500, 502, 503, 504}
 

@@ -2,7 +2,7 @@
 
 Answer quality is measured offline, against a versioned golden set, before each release. Production does not score answers on the user path. It records a full retrieval trace for every query, so any bad answer can be reproduced and added to the set.
 
-This document defines how NFR-006 and NFR-007 in [02-requirements.md](../02-requirements.md) are measured.
+This document defines how NFR-006 and NFR-007 in [02-requirements.md](02-requirements.md) are measured.
 
 ## Why offline first
 

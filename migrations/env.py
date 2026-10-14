@@ -1,4 +1,4 @@
-"""Apply the schema in app.db.models. The database URL comes from settings,
+"""Apply the schema in app.db. The database URL comes from settings,
 unless a caller (the tests) set sqlalchemy.url to a real address.
 """
 
@@ -7,7 +7,7 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from app.db.models import Base
+from app.db import Base
 from app.settings import Settings
 
 config = context.config

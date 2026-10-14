@@ -1,6 +1,6 @@
 # Security
 
-The system downloads content chosen by the user, sends it to model providers, and shows model output in a browser. Each of those steps crosses a trust boundary. This document defines the rules at each boundary. It covers NFR-002 to NFR-005, NFR-008, REQ-019, and REQ-020 in [02-requirements.md](../02-requirements.md).
+The system downloads content chosen by the user, sends it to model providers, and shows model output in a browser. Each of those steps crosses a trust boundary. This document defines the rules at each boundary. It covers NFR-002 to NFR-005, NFR-008, REQ-019, and REQ-020 in [02-requirements.md](02-requirements.md).
 
 ## Trust boundaries
 

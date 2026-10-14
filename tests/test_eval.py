@@ -4,13 +4,23 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
-from app.db.models import EvalRun, Evaluation, Query, Repository, SourceUpload, User
-from app.eval.judge import agreement
-from app.eval.run import main
-from app.eval.schema import EXPECTED_COUNTS, load_golden
-from app.eval.score import recommend_threshold, release_gate
-from app.providers.embeddings import FakeEmbedder
-from app.providers.llm import FakeLLM
+from app.db import (
+    EvalRun,
+    Evaluation,
+    Query,
+    Repository,
+    SourceUpload,
+    User,
+)
+from app.eval import (
+    EXPECTED_COUNTS,
+    agreement,
+    load_golden,
+    main,
+    recommend_threshold,
+    release_gate,
+)
+from app.providers import FakeEmbedder, FakeLLM
 from app.settings import Settings
 
 EVAL_EMAIL = "eval@pr1.local"

@@ -6,6 +6,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 MB = 1024 * 1024
 
 
+def count_tokens(text: str) -> int:
+    """About four characters per token. Every budget in the project uses this."""
+    return (len(text) + 3) // 4
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
