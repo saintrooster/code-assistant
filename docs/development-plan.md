@@ -608,7 +608,7 @@ Tests against a fixture source in PostgreSQL, using `FakeEmbedder`:
 
 - A golden set of about 80 questions over pinned sources, each with expected file locations or marked as unanswerable.
 - A command that asks every question through the real pipeline, scores it, and stores `EvalRun` and `Evaluation` rows.
-- Metrics computed from stored rows, plus a model judge for citation support, groundedness, and resistance to injected instructions.
+- Metrics computed from stored rows. A model judge scores citation support. Groundedness is counted from citation markers. Injection resistance is a string check against planted claims.
 - Calibration of the evidence-gate threshold from the measured distances.
 - A release gate with fixed thresholds and a regression check against the last passing run.
 
@@ -627,8 +627,8 @@ Tests against a fixture source in PostgreSQL, using `FakeEmbedder`:
 ### Requirements
 
 1. `eval/golden.yaml` with the fields in `evaluation.md`, validated by a Pydantic schema. Expected paths and line ranges must exist at the pinned commit.
-2. Sources: one Python repository, one TypeScript repository, one documentation upload, and one small fixture repository with planted instructions.
-3. About 80 cases: 20 locate, 15 explain, 10 structure, 15 documentation and example, 15 unanswerable, 5 injection.
+2. One source: the indexed Sherlock snapshot at commit `e40a45ec2a074b90703b3b4b842c8a3adbd6ada3`, scanned as a fixture from `eval/fixtures/sherlock`. Its tests stay in the index because several questions ask about them.
+3. 80 cases: 20 locate, 15 explain, 10 structure, 15 docs, 15 unanswerable, 5 injection.
 4. About 30 hand-labelled claims for checking the judge.
 5. `python -m app.eval run` stores an `EvalRun` with a config snapshot and one `Evaluation` per case.
 6. Metrics: retrieval recall@12, MRR, citation hit rate, citation support, groundedness, abstention precision and recall, injection resistance, latency p95, cost per answer. Reported overall and per category, listing failing cases with their trace.

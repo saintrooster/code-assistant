@@ -8,6 +8,7 @@ from app.ask import (
     INSUFFICIENT_MESSAGE,
     SentSpan,
     github_permalink,
+    link_source_markers,
     validate,
 )
 
@@ -90,3 +91,18 @@ def test_github_permalink(
     origin: str, commit: str | None, expected: str | None
 ) -> None:
     assert github_permalink(origin, commit, "pkg/app.py", 10, 20) == expected
+
+
+def test_a_citation_marker_becomes_a_github_link() -> None:
+    linked = link_source_markers(
+        "Install with pipx [S1:38-39]. The tree is [MAP].",
+        origin="acme/app",
+        commit_sha="abc123",
+        spans={"S1": ("docs/README.md", 1, 40)},
+    )
+    assert (
+        "[docs/README.md:38-39]"
+        "(https://github.com/acme/app/blob/abc123/docs/README.md#L38-L39)"
+    ) in linked
+    assert "[MAP]" in linked
+    assert "[S1:38-39]" not in linked

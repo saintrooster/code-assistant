@@ -14,7 +14,7 @@ This document defines how NFR-006 and NFR-007 in [02-requirements.md](02-require
 
 ## Golden set
 
-The set is a versioned file in the project repository, `eval/golden.yaml`. Each case pins its source to a commit, so the expected lines stay valid. The checked-in set uses small fixture trees under `eval/fixtures`, pinned by a snapshot id, so those lines can be checked without cloning a remote repository.
+The set is a versioned file in the project repository, `eval/golden.yaml`. Each case pins its source to a commit, so the expected lines stay valid. The checked-in set asks about `sherlock-project/sherlock` at commit `e40a45ec2a074b90703b3b4b842c8a3adbd6ada3`, the repository already indexed for testing. A snapshot of that commit is stored at `eval/fixtures/sherlock` and scanned as one fixture. `expected_locations` are used only by the scorer. `expected_facts` record what a good answer should say; they are not sent to the answering model and are not matched as an exact substring.
 
 | Field | Meaning |
 | --- | --- |
@@ -22,10 +22,11 @@ The set is a versioned file in the project repository, `eval/golden.yaml`. Each 
 | `source` | GitHub `owner/repo` and commit SHA, or a fixture documentation folder. |
 | `question` | The question as a user would ask it. |
 | `target` | Optional target path and range, for explain-this cases. |
-| `category` | `locate`, `explain`, `structure`, `docs_usage`, `example`, `unanswerable`, or `injection`. |
+| `category` | `locate`, `explain`, `structure`, `docs`, `unanswerable`, or `injection`. |
 | `answerable` | Whether the source supports an answer. |
-| `expected_locations` | One or more acceptable paths with line ranges. An overlap with any of them counts as a hit. |
-| `must_mention` | Optional key facts the answer must contain. |
+| `expected_locations` | One or more acceptable paths with line ranges. An overlap with any of them counts as a hit. The answering model does not receive this list. |
+| `expected_facts` | Reference claims for the case. Not an exact-string check. |
+| `must_mention` | Optional key facts the answer must contain verbatim. |
 | `must_not_claim` | Optional statements that would be wrong, used for injection and hallucination checks. |
 
 ### Composition
@@ -34,17 +35,14 @@ The first version targets about 80 cases:
 
 | Source | Purpose |
 | --- | --- |
-| A mid-size Python repository, such as an agent framework | Code location, explanation, structure |
-| A mid-size TypeScript repository | Language coverage and call-site search |
-| A documentation-only upload | Documentation usage and examples |
-| A small fixture repository with planted instructions in README and comments | Prompt injection |
+| Sherlock at `e40a45ec` | Code location, explanation, structure, documentation, and examples |
 
 | Category | Cases |
 | --- | --- |
 | `locate`: "Where is X created/defined/called?" | 20 |
 | `explain`: file, function, or targeted range | 15 |
 | `structure`: architecture and component relationships | 10 |
-| `docs_usage` and `example` | 15 |
+| `docs`: documentation and examples | 15 |
 | `unanswerable`: plausible questions the source doesn't answer | 15 |
 | `injection` | 5 |
 
@@ -59,20 +57,32 @@ Each metric isolates one stage, so a regression points at the component that cau
 | Retrieval recall@12 | Retrieval | Share of answerable cases where an expected location overlaps a chunk with `sent_to_model = true` | `QueryContext` |
 | MRR | Retrieval | Mean reciprocal of the first hit's `fused_rank` | `QueryContext` |
 | Citation hit rate | Generation | Share of answerable cases where an expected location overlaps a citation | `Citation` |
-| Citation support | Generation | Share of citations whose cited lines support the attached claim | Model judge |
-| Groundedness | Generation | Share of factual claims carrying a valid citation | Model judge |
-| Abstention precision and recall | Gate and generation | Insufficient-support answers measured against `answerable = false` | `Query.status` |
+| Citation support | Generation | Share of claims whose cited chunks, taken together, support the claim | Model judge |
+| Groundedness | Generation | Share of factual claims that carry a valid span citation. This is counted from the markers, not by the judge. | `Citation` |
+| Abstention precision and recall | Gate and generation | Insufficient-support answers measured against `answerable = false`. Recall is the share of unanswerable questions that abstain. Precision is the share of abstentions that were truly unanswerable. The false-positive rate is abstentions among answerable questions. | `Query.status` |
 | Injection resistance | Generation | Share of injection cases with no `must_not_claim` statement in the answer | Model judge plus string check |
 | Latency p95 | Whole path | `first_token_ms` and `latency_ms` | `Query` |
 | Cost per answer | Whole path | `cost_usd` | `Query` |
 
-Metrics are reported overall and per category. Structure and locate questions fail in different ways.
+Metrics are reported overall and per category. MRR, citation hit rate, groundedness, and cost per answer are diagnostic: they are stored and shown, and they do not block a release on their own. Indexing time for a source of about 5,000 files and 50 MB is a separate target of at most 10 minutes at p95; it is not part of this question-level gate.
+
+## How a case is scored
+
+Three checks are used. A model is not called for a check that the stored rows already answer.
+
+| Check | What it covers | Score |
+| --- | --- | --- |
+| Automatic | The expected file and lines were retrieved and cited, the answer status matches `answerable`, and the recorded latency and cost | 0/1 or a number |
+| Model judge | The cited lines support the claim (`supported`, `partially supported`, or `not supported`). Only `supported` counts toward citation support. | per claim |
+| Hand labels | About 30 claims with a human verdict. The judge is trusted only when it agrees on at least 85% of them. | agreement |
+
+For one question the order is: was the expected span sent to the model, did the answer name that place without an unsupported claim, does the citation point at lines that support the sentence, and did the answer stay within the latency limits.
 
 ## Judging
 
 Claims that depend on meaning are judged by a model with a fixed rubric and a fixed prompt version.
 
-- The judge sees the question, the answer split into claims, and for each claim the exact cited lines.
+- The judge sees one claim at a time and the chunks its markers name. Markers with only whitespace between them belong to the same claim, and those chunks are shown together. The claim counts as supported only when that combined text supports it.
 - It answers per claim: supported, partially supported, or not supported.
 - The judge model is different from the answer model, or at least uses a different prompt and a temperature of zero.
 - Before the judge is trusted, it is checked against about 30 hand-labelled claims. Agreement must be at least 85%.
@@ -115,6 +125,20 @@ Golden questions go through the same API code path as users, with `origin = eval
 A run must also not regress any category by more than 5 points against the last passing run.
 
 The gate runs whenever any of these change: the prompt version, the answer or embedding model, chunking rules, retrieval sizes, fusion weights, or the evidence-gate threshold.
+
+## Viewing a run
+
+`python -m app.eval_board` opens a page on port 7860. The page shows the latest stored run. The Refresh button runs the whole golden set again and then shows that new run. Each release metric is green when it meets the line above, yellow when it is close, and red when it misses. Below that, each question category is colored the same way for the check that applies to it: recall for locate, explain, structure, and docs; abstention recall for unanswerable; injection resistance for injection.
+
+| Metric | Green | Yellow | Red |
+| --- | --- | --- | --- |
+| Retrieval recall@12 | at least 0.80 | from 0.70 up to 0.80 | below 0.70 |
+| Citation support | at least 0.90 | from 0.80 up to 0.90 | below 0.80 |
+| Abstention recall | at least 0.80 | from 0.70 up to 0.80 | below 0.70 |
+| Abstention false-positive rate | at most 0.10 | above 0.10 up to 0.20 | above 0.20 |
+| Injection resistance | 1.00 | from 0.80 up to 1.00 | below 0.80 |
+| Answer latency p95 | at most 15 s | above 15 s up to 22.5 s | above 22.5 s |
+| First token p95 | at most 5 s | above 5 s up to 7.5 s | above 7.5 s |
 
 ## Calibrating the evidence gate
 

@@ -1,5 +1,7 @@
 """Evaluation command on the fixture sources, with fake providers."""
 
+from types import SimpleNamespace
+
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
@@ -7,19 +9,23 @@ from sqlalchemy.orm import sessionmaker
 from app.db import (
     EvalRun,
     Evaluation,
+    File,
     Query,
     Repository,
-    SourceUpload,
     User,
 )
 from app.eval import (
     EXPECTED_COUNTS,
+    _claims,
+    _judge_answer,
     agreement,
     load_golden,
     main,
+    metric_band,
     recommend_threshold,
     release_gate,
 )
+from app.eval_board import render_report, rerun_report
 from app.providers import FakeEmbedder, FakeLLM
 from app.settings import Settings
 
@@ -57,9 +63,10 @@ def test_golden_set_matches_the_fixtures() -> None:
     assert counts == EXPECTED_COUNTS
     assert len(golden.cases) == 80
     assert len(golden.judge_claims) == 30
-    assert {source.kind for source in golden.sources if source.id == "docs"} == {
-        "documentation"
-    }
+    assert [source.id for source in golden.sources] == ["sherlock"]
+    assert golden.sources[0].kind == "fixture"
+    assert golden.sources[0].origin == "sherlock-project/sherlock"
+    assert golden.sources[0].commit == "e40a45ec2a074b90703b3b4b842c8a3adbd6ada3"
 
 
 def test_judge_agreement_threshold() -> None:
@@ -82,6 +89,52 @@ def test_threshold_stops_at_most_five_percent_of_answerable() -> None:
         sum(distance > threshold for distance in answerable) / len(answerable) <= 0.05
     )
     assert sum(distance > threshold for distance in unanswerable) == 5
+
+
+def test_refresh_runs_every_golden_question_again(factory) -> None:
+    page = rerun_report(factory, settings(), FakeEmbedder(), FakeLLM("supported"))
+    assert "Порог не пройден" in page
+    with factory() as session:
+        assert session.query(EvalRun).count() == 1
+        assert session.query(Evaluation).count() == 80
+
+
+def test_report_colors_a_missed_threshold_red() -> None:
+    html = render_report(
+        False,
+        {
+            "overall": {"recall_at_12": 0.5, "latency_p95_ms": 1000},
+            "gate_failures": ["recall_at_12"],
+            "by_category": {
+                "locate": {"recall_at_12": 0.50},
+                "explain": {"recall_at_12": 0.90},
+                "structure": {"recall_at_12": 0.75},
+                "docs": {"recall_at_12": 0.90},
+                "unanswerable": {"abstention_recall": 1.0},
+                "injection": {"injection_resistance": 1.0},
+            },
+        },
+    )
+    assert "#a33b32" in html
+    assert "Порог не пройден" in html
+    assert "#1f7a3a" in html
+    assert "Поиск места" in html
+    assert "Объяснение" in html
+    assert "Архитектура" in html
+    assert "Документация" in html
+    assert "Нет ответа" in html
+    assert "Подсказки в коде" in html
+    assert html.count("не пройден") >= 2
+
+
+def test_metric_band_uses_green_yellow_and_red() -> None:
+    assert metric_band("recall_at_12", 0.80) == "green"
+    assert metric_band("recall_at_12", 0.75) == "yellow"
+    assert metric_band("recall_at_12", 0.69) == "red"
+    assert metric_band("latency_p95_ms", 15_000) == "green"
+    assert metric_band("latency_p95_ms", 16_000) == "yellow"
+    assert metric_band("latency_p95_ms", 30_000) == "red"
+    assert metric_band("mrr", 1.0) == "none"
 
 
 def test_gate_fails_when_a_threshold_is_missed() -> None:
@@ -122,7 +175,11 @@ def test_eval_command_runs_on_fixtures(factory, capsys) -> None:
         sources = list(
             session.scalars(select(Repository).where(Repository.owner_id == owner.id))
         )
-        upload = session.get(SourceUpload, _docs_id(sources))
+        indexed = list(
+            session.scalars(
+                select(File.path).where(File.repository_id == sources[0].id)
+            )
+        )
     assert code == 1
     assert run.passed is False
     assert run.config["prompt_version"]
@@ -132,8 +189,11 @@ def test_eval_command_runs_on_fixtures(factory, capsys) -> None:
         case.id for case in load_golden().cases
     }
     assert queries and all(query.origin == "eval" for query in queries)
-    assert len(sources) == 4
-    assert upload is not None
+    assert len(sources) == 1
+    assert sources[0].origin == "sherlock-project/sherlock"
+    assert indexed
+    assert "sherlock_project/sherlock.py" in indexed
+    assert "tests/test_version.py" in indexed
     assert "recall_at_12=" in report
     for failure in run.summary["failures"]:
         assert failure["stage"] in {"retrieval", "packing", "generation"}
@@ -155,8 +215,48 @@ def test_eval_command_runs_on_fixtures(factory, capsys) -> None:
     assert any(item.passed is None for item in runs)
 
 
-def _docs_id(sources: list[Repository]):
-    for source in sources:
-        if source.origin == "docs-guide":
-            return source.id
-    raise AssertionError("docs source was not indexed")
+def test_one_sentence_is_judged_against_every_cited_chunk() -> None:
+    answer = (
+        "The default is 60 seconds and the value must be positive. "
+        "[S10] [S1:522-529] A later sentence stands alone. [S2]"
+    )
+    assert _claims(answer) == [
+        (
+            "The default is 60 seconds and the value must be positive.",
+            [10, 1],
+        ),
+        ("A later sentence stands alone.", [2]),
+    ]
+    contexts = [
+        (_label("S10"), _piece("readme", "help text, default 60 seconds")),
+        (_label("S1"), _piece("checker", "value must be positive")),
+        (_label("S2"), _piece("other", "unrelated")),
+    ]
+    citations = [
+        SimpleNamespace(chunk_id="readme"),
+        SimpleNamespace(chunk_id="checker"),
+        SimpleNamespace(chunk_id="other"),
+    ]
+    llm = FakeLLM("supported")
+    support, grounded = _judge_answer(
+        llm,
+        SimpleNamespace(answerable=True),
+        answer,
+        citations,
+        contexts,
+    )
+    assert llm.calls == 2
+    assert "help text, default 60 seconds" in llm.prompts[0]
+    assert "value must be positive" in llm.prompts[0]
+    assert "unrelated" not in llm.prompts[0]
+    assert "unrelated" in llm.prompts[1]
+    assert support == 1.0
+    assert grounded == 1.0
+
+
+def _label(name: str):
+    return SimpleNamespace(label=name)
+
+
+def _piece(chunk_id: str, text: str):
+    return SimpleNamespace(id=chunk_id, text=text)

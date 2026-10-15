@@ -494,9 +494,9 @@ def test_root_readme_is_sent_when_search_misses_it(db) -> None:
         embedding=QUESTION_VECTOR,
     )
     result = _ask(db, source, "what is this repository?")
-    assert result.spans[0].chunk_id == readme.id
-    assert result.spans[0].label == "S1"
-    assert other.id in {span.chunk_id for span in result.spans}
+    sent = [span.chunk_id for span in result.spans]
+    assert sent[0] == other.id
+    assert readme.id in sent
 
 
 def test_docs_readme_is_sent_when_the_root_readme_is_absent(db) -> None:
@@ -535,5 +535,151 @@ def test_docs_readme_is_sent_when_the_root_readme_is_absent(db) -> None:
         embedding=QUESTION_VECTOR,
     )
     result = _ask(db, source, "explain how to use this")
-    assert [span.chunk_id for span in result.spans[:2]] == [intro.id, usage.id]
-    assert catalog.id in {span.chunk_id for span in result.spans}
+    sent = [span.chunk_id for span in result.spans]
+    assert sent[0] == catalog.id
+    assert intro.id in sent
+    assert usage.id in sent
+
+
+def test_ranked_readme_keeps_its_place(db) -> None:
+    source = _source(db)
+    readme = _chunk(
+        db,
+        source,
+        "docs/README.md",
+        "pipx install sherlock-project\n",
+        file_kind="documentation",
+        language="markdown",
+        embedding=QUESTION_VECTOR,
+    )
+    for index in range(14):
+        _chunk(
+            db,
+            source,
+            f"noise/site_{index}.md",
+            f"removed site {index}\n",
+            file_kind="documentation",
+            language="markdown",
+            embedding=[0.1, 0.2, 0.3, float(index + 1)],
+        )
+    result = _ask(db, source, "How do you install this?")
+    sent = [span.chunk_id for span in result.spans]
+    assert sent[0] == readme.id
+    assert len(sent) == 12
+
+
+def test_one_file_cannot_fill_every_span(db) -> None:
+    source = _source(db)
+    crowded = [
+        _chunk(
+            db,
+            source,
+            "docs/removed-sites.md",
+            f"site {ordinal} username url\n",
+            ordinal=ordinal,
+            start_line=ordinal,
+            end_line=ordinal,
+            embedding=[0.1, 0.2, 0.3, 0.05],
+            file_kind="documentation",
+            language="markdown",
+        )
+        for ordinal in range(1, 9)
+    ]
+    others = [
+        _chunk(
+            db,
+            source,
+            f"pkg/part_{index}.py",
+            f"def part_{index}():\n    return {index}\n",
+            symbol_name=f"part_{index}",
+            symbol_kind="function",
+            embedding=[0.1, 0.2, 0.3, 0.8],
+        )
+        for index in range(12)
+    ]
+    result = _ask(db, source, "How does the timeout work?")
+    sent = [span.chunk_id for span in result.spans]
+    crowded_ids = {item.id for item in crowded}
+    assert result.retrieval_mode == "general"
+    assert len(sent) == 12
+    assert sum(chunk_id in crowded_ids for chunk_id in sent) == 2
+    assert sent[0] == crowded[0].id
+    assert sent[1] == crowded[1].id
+    assert others[0].id in sent
+    assert crowded[2].id not in sent
+
+
+def test_code_file_can_send_four_chunks(db) -> None:
+    source = _source(db)
+    code = [
+        _chunk(
+            db,
+            source,
+            "sherlock_project/sherlock.py",
+            f"def part_{ordinal}():\n    return {ordinal}\n",
+            ordinal=ordinal,
+            start_line=ordinal,
+            end_line=ordinal,
+            symbol_name=f"part_{ordinal}",
+            symbol_kind="function",
+            embedding=[0.1, 0.2, 0.3, 0.05],
+        )
+        for ordinal in range(1, 9)
+    ]
+    for index in range(10):
+        _chunk(
+            db,
+            source,
+            f"pkg/other_{index}.py",
+            f"def other_{index}():\n    return {index}\n",
+            symbol_name=f"other_{index}",
+            symbol_kind="function",
+            embedding=[0.1, 0.2, 0.3, 0.8],
+        )
+    result = _ask(db, source, "How does the timeout work?")
+    sent = [span.chunk_id for span in result.spans]
+    code_ids = {item.id for item in code}
+    assert result.retrieval_mode == "general"
+    assert len(sent) == 12
+    assert sum(chunk_id in code_ids for chunk_id in sent) == 4
+    assert code[3].id in sent
+    assert code[4].id not in sent
+
+
+def test_extra_chunks_of_one_file_fill_free_spans(db) -> None:
+    source = _source(db, email="single@example.com")
+    chunks = [
+        _chunk(
+            db,
+            source,
+            "only.py",
+            f"line {ordinal}\n",
+            ordinal=ordinal,
+            start_line=ordinal,
+            end_line=ordinal,
+            embedding=[0.1, 0.2, 0.3, 0.05],
+        )
+        for ordinal in range(1, 16)
+    ]
+    result = _ask(db, source, "How does the timeout work?")
+    assert result.retrieval_mode == "general"
+    assert [span.chunk_id for span in result.spans] == [item.id for item in chunks[:12]]
+
+
+def test_readme_does_not_displace_a_search_hit(db) -> None:
+    source = _source(db)
+    readme = _chunk(
+        db,
+        source,
+        "README.md",
+        "# Spec Kit\n\nA toolkit for specifications.\n",
+        file_kind="documentation",
+        language="markdown",
+        embedding=FAR,
+    )
+    first = _chunk(db, source, "a.py", "alpha_widget\n", embedding=QUESTION_VECTOR)
+    second = _chunk(db, source, "b.py", "alpha_widget\n", embedding=QUESTION_VECTOR)
+    result = _ask(db, source, "Where is alpha_widget?", retrieval_max_spans=2)
+    sent = {span.chunk_id for span in result.spans}
+    assert sent == {first.id, second.id}
+    assert readme.id not in sent

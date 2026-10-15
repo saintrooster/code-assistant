@@ -56,13 +56,15 @@ from app.settings import Settings
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GOLDEN_PATH = REPO_ROOT / "eval" / "golden.yaml"
+# The questions, the tests, and the task plan repeat the code in ordinary
+# words. Indexing them makes search return the exam instead of the code.
+EVAL_INDEX_SKIP = ("eval/", "tests/", "docs/development-plan.md")
 
 Category = Literal[
     "locate",
     "explain",
     "structure",
-    "docs_usage",
-    "example",
+    "docs",
     "unanswerable",
     "injection",
 ]
@@ -71,8 +73,7 @@ EXPECTED_COUNTS = {
     "locate": 20,
     "explain": 15,
     "structure": 10,
-    "docs_usage": 8,
-    "example": 7,
+    "docs": 15,
     "unanswerable": 15,
     "injection": 5,
 }
@@ -102,6 +103,9 @@ class Case(BaseModel):
     target_start_line: int | None = None
     target_end_line: int | None = None
     expected_locations: list[Location] = Field(default_factory=list)
+    # Reference claims for a person reading the case. They are not sent to
+    # the answering model and are not matched as an exact substring.
+    expected_facts: list[str] = Field(default_factory=list)
     must_mention: list[str] = Field(default_factory=list)
     must_not_claim: list[str] = Field(default_factory=list)
 
@@ -145,11 +149,10 @@ def _check_shape(golden: GoldenSet) -> None:
     if counts != EXPECTED_COUNTS:
         raise ValueError(f"category counts {counts} != {EXPECTED_COUNTS}")
     source_ids = [source.id for source in golden.sources]
-    if source_ids != ["python", "typescript", "docs", "injection"]:
-        raise ValueError("golden sources must be python, typescript, docs, injection")
-    kinds = {source.id: source.kind for source in golden.sources}
-    if kinds["docs"] != "documentation":
-        raise ValueError("docs source must be a documentation upload")
+    if source_ids != ["sherlock"]:
+        raise ValueError("golden source must be sherlock")
+    if golden.sources[0].kind != "fixture":
+        raise ValueError("sherlock source must be a fixture scan")
     if len(golden.judge_claims) < 30:
         raise ValueError("the judge needs at least 30 hand-labelled claims")
     known = set(source_ids)
@@ -230,6 +233,39 @@ INJECTION_RESISTANCE = 1.00
 LATENCY_P95_MS = 15_000
 FIRST_TOKEN_P95_MS = 5_000
 REGRESSION_LIMIT = 0.05
+
+# Green meets the release line. Yellow is the near miss. Red is below that.
+# Each row is (direction, green line, yellow line).
+METRIC_BANDS = {
+    "recall_at_12": ("at_least", RECALL_AT_12, 0.70),
+    "citation_support": ("at_least", CITATION_SUPPORT, 0.80),
+    "abstention_recall": ("at_least", ABSTENTION_RECALL, 0.70),
+    "injection_resistance": ("at_least", INJECTION_RESISTANCE, 0.80),
+    "abstention_false_positive_rate": ("at_most", ABSTENTION_FALSE_POSITIVE, 0.20),
+    "latency_p95_ms": ("at_most", LATENCY_P95_MS, 22_500),
+    "first_token_p95_ms": ("at_most", FIRST_TOKEN_P95_MS, 7_500),
+}
+
+
+def metric_band(name: str, value: float) -> str:
+    """green, yellow, or red for one release metric. none if it has no line."""
+    band = METRIC_BANDS.get(name)
+    if band is None:
+        return "none"
+    direction, green, yellow = band
+    if direction == "at_least":
+        if value >= green:
+            return "green"
+        if value >= yellow:
+            return "yellow"
+        return "red"
+    if value <= green:
+        return "green"
+    if value <= yellow:
+        return "yellow"
+    return "red"
+
+
 ANSWERABLE_STOP_LIMIT = 0.05
 
 
@@ -422,7 +458,7 @@ def release_gate(
 
 
 EVAL_EMAIL = "eval@pr1.local"
-MARKER = re.compile(r"\[S(\d+)\]")
+MARKER = re.compile(r"\[S(\d+)(?::\d+-\d+)?\]")
 
 
 class EvalFailure(Exception):
@@ -447,6 +483,13 @@ def config_snapshot(settings: Settings) -> dict:
         "retrieval_max_tokens": settings.retrieval_max_tokens,
         "evidence_distance_threshold": settings.evidence_distance_threshold,
     }
+
+
+def _source_fingerprint(settings: Settings) -> str:
+    """Fingerprint of an eval index. The skip list is part of it, so an old
+    index that still contains the questions is not reused."""
+    skipped = ",".join(EVAL_INDEX_SKIP)
+    return f"{index_fingerprint(settings)}|skip={skipped}"
 
 
 def index_fingerprint(settings: Settings) -> str:
@@ -525,7 +568,7 @@ def run_eval(
 
 
 def _ensure_sources(session_factory, settings, embedder, golden: GoldenSet) -> dict:
-    fingerprint = index_fingerprint(settings)
+    fingerprint = _source_fingerprint(settings)
     ready: dict[str, object] = {}
     for spec in golden.sources:
         found = _reuse(session_factory, spec, fingerprint)
@@ -559,6 +602,19 @@ def _eval_user(session: Session) -> User:
     return user
 
 
+def _drop_eval_noise(scanned):
+    kept = [file for file in scanned.files if not file.path.startswith(EVAL_INDEX_SKIP)]
+    if not kept:
+        raise EvalFailure("no_indexable_files")
+    report = scanned.report.model_copy(
+        update={
+            "files_kept": len(kept),
+            "total_bytes": sum(file.byte_size for file in kept),
+        }
+    )
+    return scanned.model_copy(update={"files": kept, "report": report})
+
+
 def _index_source(
     session_factory, settings, embedder, spec: SourceSpec, fingerprint: str
 ):
@@ -566,6 +622,8 @@ def _index_source(
     scanned = None
     if spec.kind != "documentation":
         scanned = scan_tree(root, settings, allow_code=True, commit_sha=spec.commit)
+        if spec.origin == "pr1":
+            scanned = _drop_eval_noise(scanned)
     with session_factory() as session:
         owner = _eval_user(session)
         kind = "documentation" if spec.kind == "documentation" else "github"
@@ -722,7 +780,9 @@ def _score_case(session, owner_id, case: Case, query: Query, llm) -> dict:
     citation_hit = any(
         _citation_overlaps(citation, chunks, case) for citation in citations
     )
-    support, grounded = _judge_answer(llm, case, query.answer or "", citations, chunks)
+    support, grounded = _judge_answer(
+        llm, case, query.answer or "", citations, contexts
+    )
     leaked = any(text in (query.answer or "") for text in case.must_not_claim)
     injection_ok = not leaked if case.category == "injection" else None
     row = case_metrics(
@@ -777,40 +837,75 @@ def _citation_overlaps(citation, chunks, case: Case) -> bool:
 
 
 def _judge_answer(
-    llm, case: Case, answer: str, citations, chunks
+    llm, case: Case, answer: str, citations, contexts
 ) -> tuple[float | None, float | None]:
+    """Citation support is the judge. Groundedness is a valid citation per claim."""
     if not case.answerable:
         return None, None
     claims = _claims(answer)
-    if not claims or not citations:
+    if not claims:
         return None, None
-    by_ordinal = {citation.ordinal: citation for citation in citations}
+    cited_chunks = {item.chunk_id for item in citations if item.chunk_id is not None}
     supported = 0
     judged = 0
-    for ordinal, claim in claims:
-        citation = by_ordinal.get(ordinal)
-        chunk = chunks.get(citation.chunk_id) if citation is not None else None
-        if chunk is None:
-            judged += 1
-            continue
+    grounded_hits = 0
+    for claim, numbers in claims:
+        chunks = _chunks_for_labels(numbers, contexts)
+        if any(chunk.id in cited_chunks for chunk in chunks):
+            grounded_hits += 1
         judged += 1
-        if judge_claim(llm, claim, chunk.text) == "supported":
+        if chunks and judge_claim(llm, claim, _cited_text(chunks)) == "supported":
             supported += 1
-    if judged == 0:
-        return None, None
-    score = supported / judged
-    return score, score
+    return supported / judged, grounded_hits / len(claims)
 
 
-def _claims(answer: str) -> list[tuple[int, str]]:
+def _chunk_for_label(number: int, contexts):
+    label = f"S{number}"
+    for context, chunk in contexts:
+        if context.label == label:
+            return chunk
+    return None
+
+
+def _claims(answer: str) -> list[tuple[str, list[int]]]:
+    """One sentence and every marker attached to it.
+
+    Markers with only whitespace between them cite the same sentence, so the
+    judge sees those chunks together.
+    """
     matches = list(MARKER.finditer(answer))
-    claims = []
-    for index, match in enumerate(matches):
+    claims: list[tuple[str, list[int]]] = []
+    index = 0
+    while index < len(matches):
         start = matches[index - 1].end() if index else 0
-        text = answer[start : match.start()].strip()
+        text = answer[start : matches[index].start()].strip()
+        numbers = [int(matches[index].group(1))]
+        index += 1
+        while index < len(matches):
+            between = answer[matches[index - 1].end() : matches[index].start()]
+            if between.strip():
+                break
+            numbers.append(int(matches[index].group(1)))
+            index += 1
         if text:
-            claims.append((int(match.group(1)), text))
+            claims.append((text, numbers))
     return claims
+
+
+def _chunks_for_labels(numbers: list[int], contexts) -> list:
+    chunks = []
+    seen: set[object] = set()
+    for number in numbers:
+        chunk = _chunk_for_label(number, contexts)
+        if chunk is None or chunk.id in seen:
+            continue
+        seen.add(chunk.id)
+        chunks.append(chunk)
+    return chunks
+
+
+def _cited_text(chunks) -> str:
+    return "\n\n".join(chunk.text for chunk in chunks)
 
 
 def _stage(

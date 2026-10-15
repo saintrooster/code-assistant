@@ -15,9 +15,17 @@ from sqlalchemy.orm import sessionmaker
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
-from app.ask import ErrorEvent, FinalEvent, TokenEvent, answer_question, visible_answer
+from app.ask import (
+    ErrorEvent,
+    FinalEvent,
+    TokenEvent,
+    answer_question,
+    link_source_markers,
+    visible_answer,
+)
 from app.db import (
     CodeChunk,
+    QueryContext,
     User,
     create_job,
     create_source,
@@ -211,14 +219,24 @@ def _workspace(settings: Settings, owner: uuid.UUID) -> None:
         if chosen is not None:
             shown = get_source(db, owner, chosen)
             if shown is not None:
-                turns = [
-                    (
-                        query.question,
-                        visible_answer(query.answer or query.error_code),
-                    )
+                queries = [
+                    query
                     for query in list_queries(db, owner, shown.id)
                     if query.origin == "user"
                     and query.status in ("answered", "insufficient", "failed")
+                ]
+                spans = _span_lines(db, [query.id for query in queries])
+                turns = [
+                    (
+                        query.question,
+                        link_source_markers(
+                            visible_answer(query.answer or query.error_code),
+                            origin=shown.origin,
+                            commit_sha=shown.commit_sha,
+                            spans=spans.get(query.id, {}),
+                        ),
+                    )
+                    for query in queries
                 ]
                 origin = shown.origin
                 status = shown.status
@@ -280,6 +298,40 @@ def _sidebar(
                 st.session_state["source_id"] = str(source.id)
                 st.rerun()
             st.caption(source.status)
+
+
+def _span_lines(
+    db, query_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, dict[str, tuple[str, int, int]]]:
+    """Span label to the file and lines that label was given."""
+    if not query_ids:
+        return {}
+    contexts = list(
+        db.scalars(
+            select(QueryContext).where(
+                QueryContext.query_id.in_(query_ids),
+                QueryContext.label.is_not(None),
+            )
+        )
+    )
+    chunk_ids = {row.chunk_id for row in contexts}
+    if not chunk_ids:
+        return {}
+    chunks = {
+        chunk.id: chunk
+        for chunk in db.scalars(select(CodeChunk).where(CodeChunk.id.in_(chunk_ids)))
+    }
+    spans: dict[uuid.UUID, dict[str, tuple[str, int, int]]] = {}
+    for row in contexts:
+        chunk = chunks.get(row.chunk_id)
+        if chunk is None or not row.label:
+            continue
+        spans.setdefault(row.query_id, {})[row.label] = (
+            chunk.path,
+            chunk.start_line,
+            chunk.end_line,
+        )
+    return spans
 
 
 def _selected(sources: list) -> uuid.UUID | None:

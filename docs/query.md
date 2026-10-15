@@ -105,6 +105,10 @@ flowchart LR
 
 Full-text search covers chunk bodies, not only symbol names. A "where is the agent created" question needs call sites such as `Agent(...)` inside other functions, and those appear only in the body text.
 
+### Packing
+
+Spans are packed in fused order, at most 12 spans and 8,000 tokens. In general retrieval, a documentation file contributes at most two of those spans, and a code file at most four. The kind is the one stored at indexing, from the file extension. Further chunks of that file are sent only when different files cannot fill the 12 spans. A question scoped to one file still sends that file's own chunks first, up to the same budget.
+
 ### Scoped
 
 1. Load the target file's chunks in line order, or the chunks that overlap the target range.
@@ -116,7 +120,7 @@ The symbol outline in step 3 is that file's chunks whose `symbol_kind` is `funct
 
 ### Repository map
 
-The repository map from ingestion is included in every prompt as label `MAP`. It counts against the prompt size but not against the 12-span budget. The opening of the project README is also sent as spans: the root README when it exists, otherwise `docs/README.md`. That is how a question about what the project is and how to use it can cite the guide.
+The repository map from ingestion is included in every prompt as label `MAP`. It counts against the prompt size but not against the 12-span budget. The opening of the project README, the root README or else `docs/README.md`, is added only when a span is still free after the search hits. A retrieved span is not removed to make room for it.
 
 ## Evidence gate
 
@@ -161,7 +165,7 @@ The model must:
 
 Paths or line numbers that the model writes as free text are never turned into citations. Resolved citations take their path, symbol, section, and lines from the stored `CodeChunk` and `File`.
 
-Each citation keeps its position in the answer, so the UI shows the source next to the sentence it supports (REQ-007).
+Each citation keeps its position in the answer, so the UI shows the source next to the sentence it supports (REQ-007). The chat turns `[S1]` and `[S1:12-20]` into a link to that file and those lines on GitHub at the indexed commit. The stored answer keeps the marker.
 
 ## Sequence
 

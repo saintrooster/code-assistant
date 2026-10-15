@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Literal
+from urllib.parse import quote
 
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func, or_, select
@@ -133,10 +134,46 @@ def github_permalink(
     owner, _, repo = origin.partition("/")
     if not owner or not repo or not commit_sha:
         return None
+    safe_path = quote(path, safe="/")
     return (
-        f"https://github.com/{owner}/{repo}/blob/{commit_sha}/{path}"
+        f"https://github.com/{owner}/{repo}/blob/{commit_sha}/{safe_path}"
         f"#L{start_line}-L{end_line}"
     )
+
+
+def link_source_markers(
+    answer: str,
+    *,
+    origin: str,
+    commit_sha: str | None,
+    spans: dict[str, tuple[str, int, int]],
+) -> str:
+    """Replace [S1] and [S1:12-20] with a link to those lines on GitHub."""
+
+    def replace(match: re.Match[str]) -> str:
+        label = match.group(1)
+        span = spans.get(label)
+        if span is None:
+            return match.group(0)
+        path, span_start, span_end = span
+        if match.group(2) is None:
+            start, end = span_start, span_end
+        else:
+            start, end = int(match.group(2)), int(match.group(3))
+        url = github_permalink(origin, commit_sha, path, start, end)
+        if url is None:
+            return match.group(0)
+        title = f"{path}:{start}-{end}"
+        return f"[{_markdown_label(title)}]({url})"
+
+    return _MARKER.sub(replace, answer)
+
+
+def _markdown_label(text: str) -> str:
+    escaped = text.replace("\\", "\\\\")
+    for char in ("[", "]", "(", ")", "_"):
+        escaped = escaped.replace(char, f"\\{char}")
+    return escaped
 
 
 def _one(
@@ -487,8 +524,12 @@ def retrieve(
     )
     readme = _project_readme(chunks)
     if readme:
-        readme_ids = {chunk.id for chunk in readme}
-        send_order = readme + [item for item in send_order if item.id not in readme_ids]
+        # A README the search already ranked keeps that place. One the search
+        # missed is appended, and packing sends it only when a span is free.
+        already = {item.id for item in send_order}
+        send_order = send_order + [item for item in readme if item.id not in already]
+    if scope.mode == "general":
+        send_order = _spread(send_order, settings.retrieval_max_spans)
     for extra in send_order:
         if all(hit.chunk.id != extra.id for hit in hits):
             hits.append(_Hit(chunk=extra, fused_rank=len(hits) + 1))
@@ -817,6 +858,39 @@ def _readme_rank(path: str) -> tuple[int, int, int, str]:
     else:
         place = 2
     return (place, depth, len(path), path)
+
+
+MAX_CODE_CHUNKS_PER_FILE = 4
+MAX_DOCUMENT_CHUNKS_PER_FILE = 2
+
+
+def _file_limit(chunk: CodeChunk) -> int:
+    """Documentation stays at two spans. Code may use four."""
+    if chunk.chunk_kind == "documentation":
+        return MAX_DOCUMENT_CHUNKS_PER_FILE
+    return MAX_CODE_CHUNKS_PER_FILE
+
+
+def _spread(chunks: list[CodeChunk], max_spans: int) -> list[CodeChunk]:
+    """Keep one file from filling the packed spans.
+
+    A documentation file takes at most two spans, a code file at most four.
+    Further chunks of that file stay behind the packed set. When different
+    files cannot fill the span budget, those extra chunks fill the free spans
+    in their original order. A scoped question does not use this: its file is
+    sent whole when it fits.
+    """
+    chosen: list[CodeChunk] = []
+    deferred: list[CodeChunk] = []
+    counts: dict[str, int] = {}
+    for chunk in chunks:
+        count = counts.get(chunk.path, 0)
+        if len(chosen) >= max_spans or count >= _file_limit(chunk):
+            deferred.append(chunk)
+            continue
+        chosen.append(chunk)
+        counts[chunk.path] = count + 1
+    return chosen + deferred
 
 
 def _pack(chunks: list[CodeChunk], max_spans: int, max_tokens: int) -> list[CodeChunk]:

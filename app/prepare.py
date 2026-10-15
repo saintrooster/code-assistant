@@ -2,6 +2,7 @@
 
 import gzip
 import io
+import os
 import re
 import signal
 import stat
@@ -885,19 +886,32 @@ def collect_files(
     return sorted(files.values(), key=lambda file: file.path), report
 
 
+def _hidden_dir(name: str) -> bool:
+    """Dependency and tool folders are not source. Skip them before reading."""
+    return (
+        name.startswith(".")
+        or name in DEPENDENCY_DIRS
+        or name in BUILD_DIRS
+        or name in {"__pycache__", ".pytest_cache", ".ruff_cache"}
+    )
+
+
 def scan_tree(
     root: Path, settings: Settings, *, allow_code: bool, commit_sha: str
 ) -> ScanResult:
     """Scan a pinned directory with the same filters as an archive."""
     entries: list[ArchiveEntry] = []
-    for path in sorted(root.rglob("*")):
-        if not path.is_file():
-            continue
-        data = path.read_bytes()
-        relative = path.relative_to(root).as_posix()
-        entries.append(
-            ArchiveEntry(relative, "file", len(data), lambda data=data: data)
-        )
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(name for name in dirnames if not _hidden_dir(name))
+        for name in sorted(filenames):
+            path = Path(dirpath) / name
+            if not path.is_file():
+                continue
+            data = path.read_bytes()
+            relative = path.relative_to(root).as_posix()
+            entries.append(
+                ArchiveEntry(relative, "file", len(data), lambda data=data: data)
+            )
     files, report = collect_files(iter(entries), settings, allow_code=allow_code)
     return ScanResult(commit_sha=commit_sha, files=files, report=report)
 
