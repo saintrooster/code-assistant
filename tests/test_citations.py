@@ -34,6 +34,14 @@ def test_valid_marker() -> None:
     assert result.citations[0].kind == "span"
 
 
+def test_single_line_marker() -> None:
+    result = validate("timeout default [S1:12].", SENT)
+    assert result.status == "answered"
+    assert result.citations[0].start_line == 12
+    assert result.citations[0].end_line == 12
+    assert "[S1:12-12]" in result.answer
+
+
 def test_unknown_label_is_removed() -> None:
     result = validate("see [S9] and [S1].", SENT)
     assert "[S9]" not in result.answer
@@ -106,3 +114,13 @@ def test_a_citation_marker_becomes_a_github_link() -> None:
     ) in linked
     assert "[MAP]" in linked
     assert "[S1:38-39]" not in linked
+    one_line = link_source_markers(
+        "Default is 60 [S1:12].",
+        origin="acme/app",
+        commit_sha="abc123",
+        spans={"S1": ("docs/README.md", 1, 40)},
+    )
+    assert (
+        "[docs/README.md:12-12]"
+        "(https://github.com/acme/app/blob/abc123/docs/README.md#L12-L12)"
+    ) in one_line

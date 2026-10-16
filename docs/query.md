@@ -80,18 +80,18 @@ Two searches run over the source's chunks and are merged with reciprocal-rank fu
 
 | Search | Serves | Method |
 | --- | --- | --- |
-| Semantic | How something works, how to use an API, explanations | Top 30 by cosine distance between the question embedding and `CodeChunk.embedding` |
-| Full-text | Where something is defined, created, or called | Top 30 by `ts_rank` over chunk text, symbol name, section title, and path. Exact identifier matches are boosted. |
+| Semantic | How something works, how to use an API, explanations | Top 80 by cosine distance between the question embedding and `CodeChunk.embedding` |
+| Full-text | Where something is defined, created, or called | Top 80 by `ts_rank` over chunk text, symbol name, section title, and path. Exact identifier matches are boosted. |
 
-The two lists are merged by reciprocal-rank fusion. The constant is `retrieval_rrf_k`, default 60: a chunk at rank `r` in a list contributes `1 / (k + r)`.
+The two lists are merged by reciprocal-rank fusion. The constant is `retrieval_rrf_k`, default 60: a chunk at rank `r` in a list contributes `1 / (k + r)`. The lists are 80 long so a catalog file that fills the first matches does not hide the code that reads it. Packing still sends at most 12 spans.
 
 ```mermaid
 flowchart LR
   question[Question]
   ids[Extracted identifiers]
   qvec[Question embedding]
-  semantic[Vector top 30]
-  lexical[Full-text top 30]
+  semantic[Vector top 80]
+  lexical[Full-text top 80]
   fuse[Reciprocal-rank fusion]
   pack[Pack 12 spans or 8k tokens]
   spans[Labelled spans S1..Sn]
@@ -107,7 +107,7 @@ Full-text search covers chunk bodies, not only symbol names. A "where is the age
 
 ### Packing
 
-Spans are packed in fused order, at most 12 spans and 8,000 tokens. In general retrieval, a documentation file contributes at most two of those spans, and a code file at most four. The kind is the one stored at indexing, from the file extension. Further chunks of that file are sent only when different files cannot fill the 12 spans. A question scoped to one file still sends that file's own chunks first, up to the same budget.
+Spans are packed in fused order, at most 12 spans and 8,000 tokens. A documentation file, the whole `tests/` directory, or `data.json` contributes at most two of those spans. Other code contributes at most four. The directory shares one budget, so five test files together still take two spans. Further chunks of that group are sent only when different files cannot fill the 12 spans. A file merely named in the question keeps the same limit, and the other hits use the spans that remain. An explicit file target still sends that file's own chunks first, up to the full budget.
 
 ### Scoped
 
@@ -116,7 +116,7 @@ Spans are packed in fused order, at most 12 spans and 8,000 tokens. In general r
 3. If not, send the file's symbol outline, then the chunks within that file ranked by the same hybrid search.
 4. For a symbol target, also add general full-text results for that identifier, so call sites outside the file can be cited. Those call sites are packed after the file's own chunks and still count toward the 12-span and 8,000-token budget.
 
-The symbol outline in step 3 is that file's chunks whose `symbol_kind` is `function`, `class`, or `method`, in line order. Several files or several definitions for the same name are ambiguous, and retrieval stays general.
+The symbol outline in step 3 is that file's chunks whose `symbol_kind` is `function`, `class`, or `method`, in line order. Several files or several definitions for the same name are ambiguous, and retrieval stays general. A file that is only mentioned in the question does not narrow the search to that file. Its chunks stay first, up to the packing limit, and the other hits fill the spans that remain.
 
 ### Repository map
 
@@ -165,7 +165,7 @@ The model must:
 
 Paths or line numbers that the model writes as free text are never turned into citations. Resolved citations take their path, symbol, section, and lines from the stored `CodeChunk` and `File`.
 
-Each citation keeps its position in the answer, so the UI shows the source next to the sentence it supports (REQ-007). The chat turns `[S1]` and `[S1:12-20]` into a link to that file and those lines on GitHub at the indexed commit. The stored answer keeps the marker.
+Each citation keeps its position in the answer, so the UI shows the source next to the sentence it supports (REQ-007). The chat turns `[S1]`, `[S1:12]`, and `[S1:12-20]` into a link to that file and those lines on GitHub at the indexed commit. A single line is the range from that line to itself. The stored answer keeps the marker.
 
 ## Sequence
 
@@ -184,7 +184,7 @@ sequenceDiagram
   API->>DB: Insert Query running
   API->>Embeddings: Embed question
   Embeddings-->>API: Vector
-  API->>DB: Vector top 30 and full-text top 30
+  API->>DB: Vector top 80 and full-text top 80
   API->>API: Fuse, pack spans, apply gate
   alt Gate fails
     API->>DB: Save insufficient, trace

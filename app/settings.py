@@ -57,7 +57,7 @@ class Settings(BaseSettings):
     llm_usd_per_million_output_tokens: float = 0.50
 
     # Retrieval. The evidence gate stays off until a threshold is configured.
-    retrieval_top_k: int = 30
+    retrieval_top_k: int = 80
     retrieval_rrf_k: int = 60
     retrieval_max_spans: int = 12
     retrieval_max_tokens: int = 8_000

@@ -195,7 +195,7 @@ def test_path_in_the_question_scopes_to_that_file(db) -> None:
     _chunk(db, source, "src/other.py", "def beta():\n    return 2\n")
     result = _ask(db, source, "Explain src/app.py please")
     assert result.retrieval_mode == "scoped"
-    assert [span.path for span in result.spans] == [wanted.path]
+    assert result.spans[0].path == wanted.path
 
 
 def test_unique_file_name_scopes(db) -> None:
@@ -204,7 +204,7 @@ def test_unique_file_name_scopes(db) -> None:
     _chunk(db, source, "pkg/other.py", "def beta():\n    return 2\n")
     result = _ask(db, source, "What does widget.py do?")
     assert result.retrieval_mode == "scoped"
-    assert [span.chunk_id for span in result.spans] == [wanted.id]
+    assert result.spans[0].chunk_id == wanted.id
 
 
 def test_line_range_keeps_overlapping_chunks(db) -> None:
@@ -644,6 +644,174 @@ def test_code_file_can_send_four_chunks(db) -> None:
     assert sum(chunk_id in code_ids for chunk_id in sent) == 4
     assert code[3].id in sent
     assert code[4].id not in sent
+
+
+def test_tests_and_data_json_stay_at_two_chunks(db) -> None:
+    source = _source(db)
+    tests = [
+        _chunk(
+            db,
+            source,
+            "tests/test_ux.py",
+            f"def check_{ordinal}():\n    return {ordinal}\n",
+            ordinal=ordinal,
+            start_line=ordinal,
+            end_line=ordinal,
+            symbol_name=f"check_{ordinal}",
+            symbol_kind="function",
+            embedding=[0.1, 0.2, 0.3, 0.05],
+        )
+        for ordinal in range(1, 7)
+    ]
+    catalog = [
+        _chunk(
+            db,
+            source,
+            "sherlock_project/resources/data.json",
+            f'{{"site_{ordinal}": {{"url": "https://example.test/{ordinal}"}}}}\n',
+            ordinal=ordinal,
+            start_line=ordinal,
+            end_line=ordinal,
+            embedding=[0.1, 0.2, 0.3, 0.05],
+            file_kind="code",
+            language="json",
+        )
+        for ordinal in range(1, 7)
+    ]
+    fillers = [
+        _chunk(
+            db,
+            source,
+            f"pkg/part_{index}.py",
+            f"def part_{index}():\n    return {index}\n",
+            symbol_name=f"part_{index}",
+            symbol_kind="function",
+            embedding=[0.1, 0.2, 0.3, 0.8],
+        )
+        for index in range(10)
+    ]
+    result = _ask(db, source, "How does the timeout work?")
+    sent = [span.chunk_id for span in result.spans]
+    assert len(sent) == 12
+    assert sum(chunk_id in {item.id for item in tests} for chunk_id in sent) == 2
+    assert sum(chunk_id in {item.id for item in catalog} for chunk_id in sent) == 2
+    assert fillers[0].id in sent
+    assert tests[2].id not in sent
+    assert catalog[2].id not in sent
+
+
+def test_catalog_cannot_hide_a_later_code_chunk(db) -> None:
+    source = _source(db, email="catalog@example.com")
+    catalog = [
+        _chunk(
+            db,
+            source,
+            "sherlock_project/resources/data.json",
+            f'{{"site_{ordinal}": "url"}}\n',
+            ordinal=ordinal,
+            start_line=ordinal,
+            end_line=ordinal,
+            embedding=[0.1, 0.2, 0.3, 0.05],
+            file_kind="code",
+            language="json",
+        )
+        for ordinal in range(1, 41)
+    ]
+    code = _chunk(
+        db,
+        source,
+        "sherlock_project/sites.py",
+        "def load_sites():\n    return {}\n",
+        symbol_name="load_sites",
+        symbol_kind="function",
+        embedding=[0.1, 0.2, 0.3, 2.0],
+    )
+    result = _ask(db, source, "How does the timeout work?")
+    sent = [span.chunk_id for span in result.spans]
+    assert sent[2] == code.id
+    assert sent[0] == catalog[0].id
+    assert sent[1] == catalog[1].id
+    assert catalog[2].id in sent
+
+
+def test_the_tests_directory_shares_two_spans(db) -> None:
+    source = _source(db)
+    tests = []
+    for name in ("test_ux.py", "test_probes.py", "conftest.py"):
+        for ordinal in range(1, 4):
+            tests.append(
+                _chunk(
+                    db,
+                    source,
+                    f"tests/{name}",
+                    f"def {name[:-3]}_{ordinal}():\n    return {ordinal}\n",
+                    ordinal=ordinal,
+                    start_line=ordinal,
+                    end_line=ordinal,
+                    symbol_name=f"{name[:-3]}_{ordinal}",
+                    symbol_kind="function",
+                    embedding=[0.1, 0.2, 0.3, 0.05],
+                )
+            )
+    code = [
+        _chunk(
+            db,
+            source,
+            f"pkg/part_{index}.py",
+            f"def part_{index}():\n    return {index}\n",
+            symbol_name=f"part_{index}",
+            symbol_kind="function",
+            embedding=[0.1, 0.2, 0.3, 0.8],
+        )
+        for index in range(10)
+    ]
+    result = _ask(db, source, "How does the timeout work?")
+    sent = [span.chunk_id for span in result.spans]
+    test_ids = {item.id for item in tests}
+    assert result.retrieval_mode == "general"
+    assert len(sent) == 12
+    assert sum(chunk_id in test_ids for chunk_id in sent) == 2
+    assert code[0].id in sent
+
+
+def test_a_named_catalog_does_not_take_every_span(db) -> None:
+    source = _source(db, email="named-catalog@example.com")
+    catalog = [
+        _chunk(
+            db,
+            source,
+            "sherlock_project/resources/data.json",
+            f'{{"site_{ordinal}": "url"}}\n',
+            ordinal=ordinal,
+            start_line=ordinal,
+            end_line=ordinal,
+            embedding=[0.1, 0.2, 0.3, 0.05],
+            file_kind="code",
+            language="json",
+        )
+        for ordinal in range(1, 16)
+    ]
+    code = [
+        _chunk(
+            db,
+            source,
+            f"sherlock_project/part_{index}.py",
+            f"def part_{index}():\n    return {index}\n",
+            symbol_name=f"part_{index}",
+            symbol_kind="function",
+            embedding=[0.1, 0.2, 0.3, 0.8],
+        )
+        for index in range(10)
+    ]
+    result = _ask(db, source, "How do you force the local data.json to be used?")
+    sent = [span.chunk_id for span in result.spans]
+    catalog_ids = {item.id for item in catalog}
+    assert result.retrieval_mode == "scoped"
+    assert len(sent) == 12
+    assert sum(chunk_id in catalog_ids for chunk_id in sent) == 2
+    assert sent[0] == catalog[0].id
+    assert code[0].id in sent
+    assert catalog[2].id not in sent
 
 
 def test_extra_chunks_of_one_file_fill_free_spans(db) -> None:

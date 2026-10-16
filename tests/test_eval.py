@@ -215,6 +215,12 @@ def test_eval_command_runs_on_fixtures(factory, capsys) -> None:
     assert any(item.passed is None for item in runs)
 
 
+def test_single_line_marker_belongs_to_its_sentence() -> None:
+    assert _claims("The default is 60 seconds. [S12:88]") == [
+        ("The default is 60 seconds.", [12])
+    ]
+
+
 def test_one_sentence_is_judged_against_every_cited_chunk() -> None:
     answer = (
         "The default is 60 seconds and the value must be positive. "

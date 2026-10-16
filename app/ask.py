@@ -56,7 +56,7 @@ def visible_answer(text: str | None) -> str:
     return body or "The question failed."
 
 
-_MARKER = re.compile(r"\[(MAP|S\d+)(?::(\d+)-(\d+))?\]")
+_MARKER = re.compile(r"\[(MAP|S\d+)(?::(\d+)(?:-(\d+))?)?\]")
 
 
 class SentSpan(BaseModel):
@@ -148,7 +148,7 @@ def link_source_markers(
     commit_sha: str | None,
     spans: dict[str, tuple[str, int, int]],
 ) -> str:
-    """Replace [S1] and [S1:12-20] with a link to those lines on GitHub."""
+    """Replace [S1], [S1:12], and [S1:12-20] with a link to those lines on GitHub."""
 
     def replace(match: re.Match[str]) -> str:
         label = match.group(1)
@@ -159,7 +159,8 @@ def link_source_markers(
         if match.group(2) is None:
             start, end = span_start, span_end
         else:
-            start, end = int(match.group(2)), int(match.group(3))
+            start = int(match.group(2))
+            end = int(match.group(3)) if match.group(3) is not None else start
         url = github_permalink(origin, commit_sha, path, start, end)
         if url is None:
             return match.group(0)
@@ -198,7 +199,8 @@ def _one(
         start, end = span.start_line, span.end_line
         marker = f"[{label}]"
     else:
-        start, end = int(match.group(2)), int(match.group(3))
+        start = int(match.group(2))
+        end = int(match.group(3)) if match.group(3) is not None else start
         if start > end or start < span.start_line or end > span.end_line:
             start, end = span.start_line, span.end_line
         marker = f"[{label}:{start}-{end}]"
@@ -483,14 +485,21 @@ def retrieve(
     embedded = embedder.embed([question])
     query.embedding_model = embedded.model
     vector = embedded.vectors[0]
+    # A filename in the question orders that file first, but the search still
+    # covers the repository. An explicit target or a single symbol stays inside
+    # its file.
+    narrowed = (target is not None and bool(target.path)) or scope.symbol is not None
+    place = scope.path if narrowed else None
+    start = scope.start_line if narrowed else None
+    end = scope.end_line if narrowed else None
     semantic = _semantic(
         session,
         source.id,
         vector,
         settings.retrieval_top_k,
-        scope.path,
-        scope.start_line,
-        scope.end_line,
+        place,
+        start,
+        end,
     )
     lexical = _lexical(
         session,
@@ -498,9 +507,9 @@ def retrieve(
         question,
         identifiers,
         settings.retrieval_top_k,
-        scope.path,
-        scope.start_line,
-        scope.end_line,
+        place,
+        start,
+        end,
     )
     call_sites: list[_Hit] = []
     if scope.symbol is not None:
@@ -528,7 +537,9 @@ def retrieve(
         # missed is appended, and packing sends it only when a span is free.
         already = {item.id for item in send_order}
         send_order = send_order + [item for item in readme if item.id not in already]
-    if scope.mode == "general":
+    # A file named in the question keeps its own limit. An explicit target
+    # still receives that file ahead of everything else.
+    if target is None or not target.path:
         send_order = _spread(send_order, settings.retrieval_max_spans)
     for extra in send_order:
         if all(hit.chunk.id != extra.id for hit in hits):
@@ -864,32 +875,50 @@ MAX_CODE_CHUNKS_PER_FILE = 4
 MAX_DOCUMENT_CHUNKS_PER_FILE = 2
 
 
+def _budget_key(chunk: CodeChunk) -> str:
+    """Tests share one budget. Every other file has its own."""
+    path = chunk.path.replace("\\", "/")
+    if path.startswith("tests/") or "/tests/" in f"/{path}":
+        return "tests/"
+    return path
+
+
 def _file_limit(chunk: CodeChunk) -> int:
-    """Documentation stays at two spans. Code may use four."""
-    if chunk.chunk_kind == "documentation":
+    """Documentation, the tests directory, and a data.json catalog stay at two spans.
+
+    Other code may use four.
+    """
+    path = chunk.path.replace("\\", "/")
+    name = path.rsplit("/", 1)[-1]
+    if (
+        chunk.chunk_kind == "documentation"
+        or _budget_key(chunk) == "tests/"
+        or name == "data.json"
+    ):
         return MAX_DOCUMENT_CHUNKS_PER_FILE
     return MAX_CODE_CHUNKS_PER_FILE
 
 
 def _spread(chunks: list[CodeChunk], max_spans: int) -> list[CodeChunk]:
-    """Keep one file from filling the packed spans.
+    """Keep one group from filling the packed spans.
 
-    A documentation file takes at most two spans, a code file at most four.
-    Further chunks of that file stay behind the packed set. When different
-    files cannot fill the span budget, those extra chunks fill the free spans
-    in their original order. A scoped question does not use this: its file is
-    sent whole when it fits.
+    A documentation file, the whole tests directory, or data.json takes at
+    most two spans. Other code takes at most four. Further chunks of that
+    group stay behind the packed set. When other files cannot fill the span
+    budget, those extra chunks fill the free spans in their original order.
+    An explicit file target does not use this.
     """
     chosen: list[CodeChunk] = []
     deferred: list[CodeChunk] = []
     counts: dict[str, int] = {}
     for chunk in chunks:
-        count = counts.get(chunk.path, 0)
+        key = _budget_key(chunk)
+        count = counts.get(key, 0)
         if len(chosen) >= max_spans or count >= _file_limit(chunk):
             deferred.append(chunk)
             continue
         chosen.append(chunk)
-        counts[chunk.path] = count + 1
+        counts[key] = count + 1
     return chosen + deferred
 
 

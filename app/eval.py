@@ -458,7 +458,7 @@ def release_gate(
 
 
 EVAL_EMAIL = "eval@pr1.local"
-MARKER = re.compile(r"\[S(\d+)(?::\d+-\d+)?\]")
+MARKER = re.compile(r"\[S(\d+)(?::\d+(?:-\d+)?)?\]")
 
 
 class EvalFailure(Exception):
