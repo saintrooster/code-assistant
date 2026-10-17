@@ -1,4 +1,4 @@
-# pr1
+# code assistant
 
 The program downloads a GitHub repository (or takes a documentation file / `.zip`),
 keeps the code and documentation, hides secrets, splits files into chunks,
