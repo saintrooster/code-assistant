@@ -46,7 +46,7 @@ The first full workflow works in the browser after task 8: add a source, wait fo
 | Database | PostgreSQL 16 with pgvector, SQLAlchemy 2, psycopg 3, Alembic |
 | Code parsing | tree-sitter with Python, TypeScript, and JavaScript grammars |
 | Markdown rendering | `markdown-it-py` with HTML disabled, sanitized with `nh3` |
-| Web UI | Streamlit. The left column lists repositories; the right side is the chat. |
+| Web UI | Streamlit. The left column lists repositories; the right side is the chat. An answer opens its stored retrieval trace in the same site. |
 | Auth | GitHub OAuth, signed session cookies |
 | Tests and lint | pytest, Ruff |
 

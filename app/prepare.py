@@ -640,8 +640,12 @@ def github_get(
         headers = {"Accept": accept, "User-Agent": "codebase-assistant-scanner"}
         if target.host == API_HOST:
             headers["X-GitHub-Api-Version"] = "2022-11-28"
-            if settings.github_token is not None:
-                token = settings.github_token.get_secret_value()
+            token = (
+                settings.github_token.get_secret_value()
+                if settings.github_token is not None
+                else ""
+            )
+            if token:
                 headers["Authorization"] = f"Bearer {token}"
 
         request = client.build_request(

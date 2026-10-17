@@ -214,6 +214,12 @@ sequenceDiagram
 
 An insufficient-support answer has no sources. The system never attaches a nearby, unused file to make an answer look cited.
 
+## Trace page
+
+The site opens the stored trace of one answer from that answer. It is a page of the same site, not a second program. The page reads `Query`, `QueryContext`, and `Citation` and does not search again.
+
+It shows the question and optional target, the stage the pipeline reached, the vector-search hits, the full-text hits, the fused list, the chunks sent to the model, the answer, and the citations. Ranks and scores are the ones saved when the question was asked. The exact prompt text is not stored.
+
 ## Failure behavior
 
 | Failure | User-visible result |

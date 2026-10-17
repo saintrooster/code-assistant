@@ -32,14 +32,27 @@ from app.db import (
     create_upload,
     create_user,
     delete_source,
+    get_query,
     get_source,
+    list_citations,
     list_jobs,
     list_queries,
+    list_query_contexts,
     list_sources,
 )
 from app.prepare import ScanError, parse_github_url
 from app.providers import LLM, Embedder
 from app.settings import Settings
+from app.trace import (
+    TraceChunk,
+    TraceCitation,
+    TraceRequest,
+    TraceView,
+    build_trace,
+    citation_rows,
+    request_lines,
+    search_rows,
+)
 from app.web import (
     UPLOAD_EXTENSIONS,
     GitHubOAuth,
@@ -111,7 +124,8 @@ def main() -> None:
     settings = Settings()
     _finish_sign_in(settings)
     user_id = read_user(settings, st.query_params.get("session", ""))
-    _top_bar(settings, user_id)
+    trace_id = st.query_params.get("trace", "")
+    _top_bar(settings, user_id, "Trace" if trace_id else "Sources")
     if user_id is None:
         st.info("Sign in with GitHub to add a repository and ask questions about it.")
         return
@@ -120,6 +134,9 @@ def main() -> None:
     except ValueError:
         st.query_params.clear()
         st.rerun()
+        return
+    if trace_id:
+        _trace_page(settings, owner, trace_id)
         return
     _workspace(settings, owner)
 
@@ -143,21 +160,22 @@ def format_index_progress(
     return " · ".join(parts)
 
 
-def _top_bar(settings: Settings, user_id: str | None) -> None:
+def _top_bar(
+    settings: Settings, user_id: str | None, title_text: str = "Sources"
+) -> None:
     if user_id:
         title, account, action = st.columns([5, 4, 2], vertical_alignment="center")
         with account:
             name = _account_name(settings, user_id)
             if name:
                 st.markdown(
-                    "<div style='text-align:right'>"
-                    f"{html.escape(name)}</div>",
+                    f"<div style='text-align:right'>{html.escape(name)}</div>",
                     unsafe_allow_html=True,
                 )
     else:
         title, action = st.columns([8, 2], vertical_alignment="center")
     with title:
-        st.header("Sources")
+        st.header(title_text)
     with action:
         if user_id:
             if st.button("Sign out", key="sign-out"):
@@ -228,6 +246,7 @@ def _workspace(settings: Settings, owner: uuid.UUID) -> None:
                 spans = _span_lines(db, [query.id for query in queries])
                 turns = [
                     (
+                        query.id,
                         query.question,
                         link_source_markers(
                             visible_answer(query.answer or query.error_code),
@@ -258,11 +277,14 @@ def _workspace(settings: Settings, owner: uuid.UUID) -> None:
         _watch(settings, owner, shown.id, status)
         if can_delete(status) and st.button("Delete", key="delete-source"):
             _delete(settings, owner, shown.id)
-    for question, answer in turns:
+    for query_id, question, answer in turns:
         with st.chat_message("user"):
             st.write(question)
         with st.chat_message("assistant"):
             st.markdown(answer)
+            if st.button("Show trace", key=f"trace-{query_id}"):
+                st.query_params["trace"] = str(query_id)
+                st.rerun()
     if status == "ready":
         _actions(settings, owner, shown.id)
         question = st.chat_input("Ask about this repository")
@@ -332,6 +354,147 @@ def _span_lines(
             chunk.end_line,
         )
     return spans
+
+
+def _trace_page(settings: Settings, owner: uuid.UUID, raw: str) -> None:
+    """One answer: request, both searches, the merge, sent chunks, answer, citations."""
+    if st.button("Back to chat"):
+        del st.query_params["trace"]
+        st.rerun()
+    try:
+        query_id = uuid.UUID(raw)
+    except ValueError:
+        st.error("This answer was not found.")
+        return
+    with _session(settings) as db:
+        query = get_query(db, owner, query_id)
+        if query is None:
+            st.error("This answer was not found.")
+            return
+        contexts = list_query_contexts(db, owner, query_id)
+        stored = list_citations(db, owner, query_id)
+        chunk_ids = {row.chunk_id for row in contexts}
+        chunk_ids.update(row.chunk_id for row in stored if row.chunk_id is not None)
+        chunks = _chunks(db, chunk_ids)
+        source = get_source(db, owner, query.repository_id)
+        view = _trace_view(query, contexts, chunks, stored)
+        origin = source.origin if source is not None else None
+        commit_sha = source.commit_sha if source is not None else None
+    _show_trace(view, origin, commit_sha)
+
+
+def _chunks(db, chunk_ids: set[uuid.UUID]) -> dict[uuid.UUID, CodeChunk]:
+    if not chunk_ids:
+        return {}
+    return {
+        chunk.id: chunk
+        for chunk in db.scalars(select(CodeChunk).where(CodeChunk.id.in_(chunk_ids)))
+    }
+
+
+def _trace_view(query, contexts, chunks, stored) -> TraceView:
+    labels = {row.chunk_id: row.label for row in contexts}
+    candidates = [_trace_chunk(row, chunks.get(row.chunk_id)) for row in contexts]
+    citations = [
+        TraceCitation(
+            ordinal=row.ordinal,
+            kind=row.kind,
+            label=labels.get(row.chunk_id) if row.chunk_id is not None else None,
+            path=chunks[row.chunk_id].path if row.chunk_id in chunks else None,
+            start_line=row.start_line,
+            end_line=row.end_line,
+        )
+        for row in stored
+    ]
+    return build_trace(
+        TraceRequest(
+            question=query.question,
+            target_path=query.target_path,
+            target_start_line=query.target_start_line,
+            target_end_line=query.target_end_line,
+            retrieval_mode=query.retrieval_mode,
+            status=query.status,
+            insufficient_reason=query.insufficient_reason,
+            answer=query.answer,
+            error_code=query.error_code,
+            llm_model=query.llm_model,
+            embedding_model=query.embedding_model,
+            input_tokens=query.input_tokens,
+            output_tokens=query.output_tokens,
+            latency_ms=query.latency_ms,
+            first_token_ms=query.first_token_ms,
+        ),
+        candidates,
+        citations,
+    )
+
+
+def _trace_chunk(row, chunk: CodeChunk | None) -> TraceChunk:
+    return TraceChunk(
+        path=chunk.path if chunk is not None else "(missing chunk)",
+        start_line=chunk.start_line if chunk is not None else 0,
+        end_line=chunk.end_line if chunk is not None else 0,
+        symbol_name=chunk.symbol_name if chunk is not None else None,
+        text=chunk.text if chunk is not None else "",
+        semantic_rank=row.semantic_rank,
+        semantic_distance=row.semantic_distance,
+        lexical_rank=row.lexical_rank,
+        lexical_score=row.lexical_score,
+        fused_rank=row.fused_rank,
+        sent_to_model=row.sent_to_model,
+        label=row.label,
+    )
+
+
+def _show_trace(view: TraceView, origin: str | None, commit_sha: str | None) -> None:
+    for line in request_lines(view.request):
+        st.write(line)
+    st.caption(
+        "The exact prompt sent to the model is not stored. "
+        "The chunks below are the ones that were included."
+    )
+    st.subheader("Stages")
+    for stage in view.stages:
+        st.write(stage)
+    _trace_table("Vector search", view.vector)
+    _trace_table("Text search", view.lexical)
+    _trace_table("Merged list", view.merged)
+    st.subheader("Chunks sent to the model")
+    if not view.selected:
+        st.caption("None.")
+    for chunk in view.selected:
+        title = chunk.label or "sent"
+        st.markdown(f"**{title}** `{chunk.path}` {chunk.start_line}-{chunk.end_line}")
+        st.code(chunk.text)
+    st.subheader("Answer")
+    spans = {
+        chunk.label: (chunk.path, chunk.start_line, chunk.end_line)
+        for chunk in view.selected
+        if chunk.label
+    }
+    st.markdown(
+        link_source_markers(
+            visible_answer(view.request.answer or view.request.error_code),
+            origin=origin,
+            commit_sha=commit_sha,
+            spans=spans,
+        )
+    )
+    st.subheader("Citations")
+    rows = citation_rows(view.citations)
+    if rows:
+        st.dataframe(rows, hide_index=True)
+    else:
+        st.caption("None.")
+
+
+def _trace_table(title: str, chunks: tuple[TraceChunk, ...]) -> None:
+    st.subheader(title)
+    rows = search_rows(chunks)
+    if rows:
+        st.dataframe(rows, hide_index=True)
+    else:
+        st.caption("None.")
 
 
 def _selected(sources: list) -> uuid.UUID | None:

@@ -222,6 +222,12 @@ def test_no_token_header_without_a_token() -> None:
     assert all("authorization" not in request.headers for request in github.requests)
 
 
+def test_a_blank_token_is_not_sent() -> None:
+    github = FakeGitHub(TARBALL)
+    github.scan(make_settings(github_token=SecretStr("")))
+    assert all("authorization" not in request.headers for request in github.requests)
+
+
 @pytest.mark.parametrize(
     ("url", "response", "error_type", "code"),
     [

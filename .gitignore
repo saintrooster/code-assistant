@@ -159,57 +159,13 @@ cython_debug/
 # PyCharm
 .idea/
 
-# Added this to ignore models downloaded from HF
-model_cache/
-# Ignore finder files
+# Finder
 .DS_Store
-/.DS_Store
 
-# Ignore Chroma vector database
-vector_db/
-products_vectorstore/
+# Secrets other than the committed template.
+.env.*
+!.env.example
 
-# And ignore any pickle files made during the course
-*.pkl
-
-# ignore gradio private files
-.gradio
-/.gradio
-
-# ignore diagnostics reports
-**/report.txt
-
-# ignore optimized C++ code from being checked into repo
-week4/optimized
-week4/simple
-*.env.save
-.virtual_documents/
-WingIDE_Projekti/
-nohup.out
-*.png
-
-scraper_cache/
-challenge/
-
-# WandB local sync data.
-wandb/
-
-week2/**/prices.db
-week4/main.cpp
-week4/main
-week4/main.exe
-week4/main.rs
-
-week5/preprocessed_db/
-week5/vector_db/
-
-
-local/
-
-week6/full/
-week6/lite/
-week6/*/*.pkl
-week6/*/*.jsonl
-week6/*.pth
-week6/*.joblib
-week8/*.pth
+# Tool caches
+.ruff_cache/
+.gradio/

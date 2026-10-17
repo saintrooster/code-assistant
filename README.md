@@ -1,35 +1,36 @@
 # pr1
 
-Программа скачивает репозиторий с GitHub (или берёт файл документации / `.zip`),
-отбирает код и документацию, прячет секреты, режет файлы на куски
-и отвечает на вопросы по этому репозиторию.
+The program downloads a GitHub repository (or takes a documentation file / `.zip`),
+keeps the code and documentation, hides secrets, splits files into chunks,
+and answers questions about that repository.
 
-Сайт — чат. Слева список репозиториев, справа переписка с выбранным.
-Следующий вопрос уходит в модель вместе с историей этой переписки.
-Кнопка входа через GitHub — сверху справа.
+The site is a chat. Repositories are listed on the left, and the conversation
+with the selected one is on the right. The next question is sent to the model
+together with the history of that conversation. The GitHub sign-in button is
+at the top right.
 
-## Структура
+## Layout
 
 ```
-docs/              требования, план и описание устройства, всё в одной папке
+docs/              requirements, plan, and how the system is built, in one folder
 app/
-  settings.py      лимиты и адрес базы
-  db.py            таблицы
-  providers.py     две модели: числа для поиска и текст ответа
-  prepare.py       скачать репозиторий, нарезать куски, записать их в базу
-  ask.py           два поиска, ответ и история беседы
-  site.py          сайт на Streamlit
+  settings.py      limits and the database address
+  db.py            tables
+  providers.py     two models: numbers for search, and the answer text
+  prepare.py       download a repository, cut it into chunks, store them
+  ask.py           two searches, the answer, and the chat history
+  site.py          the Streamlit site
   web.py           HTTP API
-  eval.py          проверка качества
-eval/              вопросы и маленькие репозитории для проверки
-tests/             автоматические проверки
-migrations/        обновление таблиц. Настройки в alembic.ini
-docker-compose.yml база, индексация и сайт
-Dockerfile         образ сайта и индексации
-main.py            разовый просмотр репозитория без базы и без сайта
+  eval.py          quality check
+eval/              questions and small repositories used for the check
+tests/             automated checks
+migrations/        table updates. Settings are in alembic.ini
+docker-compose.yml database, indexing, and the site
+Dockerfile         image for the site and indexing
+main.py            a one-off look at a repository, without the database or the site
 ```
 
-## Установка (один раз)
+## Install (once)
 
 ```powershell
 python -m venv .venv
@@ -37,28 +38,29 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-## Запуск через Docker
+## Run with Docker
 
-Поднимает базу, индексацию и сайт:
+Copy the settings template and fill in your keys. `.env` is not committed.
 
 ```powershell
+copy .env.example .env
 docker compose up -d --build
 ```
 
-Сайт: [http://localhost:8501](http://localhost:8501).
+Site: [http://localhost:8501](http://localhost:8501).
 
-В приложении GitHub OAuth в список callback нужно добавить `http://localhost:8501/auth/callback`.
-Ключи лежат в `.env`: `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`,
-`EMBEDDING_API_KEY`, `LLM_API_KEY`, `SESSION_SECRET`.
+In the GitHub OAuth app, add `http://localhost:8501/auth/callback` to the callback list.
+`.env` needs `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`,
+`EMBEDDING_API_KEY`, `LLM_API_KEY`, and your own `SESSION_SECRET`.
 
-База снаружи контейнера доступна на порту 5433 (порт 5432 обычно занят
-локальным PostgreSQL). Пользователь, пароль и база: `pr1`.
+From outside the container the database is on port 5433 (port 5432 is usually
+taken by a local PostgreSQL install). User, password, and database: `pr1`.
 
-Остановить: `docker compose down`.
+Stop: `docker compose down`.
 
-## Запуск без Docker-сайта
+## Run without the Docker site
 
-База всё равно нужна (`docker compose up -d postgres`):
+The database is still required (`docker compose up -d postgres`):
 
 ```powershell
 python main.py https://github.com/pallets/itsdangerous
@@ -67,12 +69,12 @@ python -m app.prepare
 streamlit run streamlit_app.py
 ```
 
-`python -m app.prepare` забирает задачи из базы и индексирует их. Остановить: Ctrl+C.
-Модель ответа по умолчанию `gpt-6-luna`.
+`python -m app.prepare` takes jobs from the database and indexes them. Stop: Ctrl+C.
+The default answer model is `gpt-6-luna`.
 
-Оценка качества: `python -m app.eval run`. Порог фильтра доказательств: `python -m app.eval calibrate`.
+Quality check: `python -m app.eval run`. Evidence-filter threshold: `python -m app.eval calibrate`.
 
-## Проверки
+## Checks
 
 ```powershell
 pytest
@@ -80,12 +82,11 @@ ruff check
 ruff format --check
 ```
 
-## Настройки в `.env`
+## Settings in `.env`
 
-Необязательный файл. Каждая настройка пишется на отдельной строке:
+The template is `.env.example`. Fill in the empty keys. For local
+`http://localhost:8501` it already sets `APP_BASE_URL` and `SESSION_HTTPS_ONLY=false`.
 
-```
-GITHUB_TOKEN=...
-SCAN_MAX_FILE_BYTES=1073741824
-SCAN_MAX_FILES=100000
-```
+The other limits can be left unset: the defaults are in `app/settings.py`.
+Any setting there can be overridden by a line in `.env`, for example
+`SCAN_MAX_FILES=100000`.
