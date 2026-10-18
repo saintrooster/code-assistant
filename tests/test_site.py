@@ -9,12 +9,20 @@ from app.ask import visible_answer
 from app.settings import Settings
 from app.site import (
     can_delete,
+    compact_count,
+    eval_status,
+    evaluation_table,
+    filter_paths,
     format_index_progress,
     github_callback,
+    github_file_url,
+    github_page,
     read_user,
     redirect_uri,
     sign_state,
     sign_user,
+    tree_html,
+    upload_limit_label,
     valid_state,
 )
 from app.web import GitHubOAuth
@@ -93,3 +101,48 @@ def test_github_callback_returns_to_the_site_root() -> None:
     response = asyncio.run(github_callback(request))
     assert response.status_code == 302
     assert response.headers["location"] == "/?code=abc&state=xyz"
+
+
+def test_github_counts_and_pages() -> None:
+    assert compact_count(12500) == "12.5k"
+    assert compact_count(1000) == "1k"
+    assert compact_count(42) == "42"
+    assert upload_limit_label(1024 * 1024 * 1024) == "1 GB"
+    assert upload_limit_label(200 * 1024 * 1024) == "200 MB"
+    assert github_page("sherlock-project/sherlock") == (
+        "https://github.com/sherlock-project/sherlock"
+    )
+    assert github_page("notes.md") is None
+    assert (
+        github_file_url("o/r", "abc", "src/app.py")
+        == "https://github.com/o/r/blob/abc/src/app.py"
+    )
+    assert filter_paths(["src/a.py", "docs/readme.md"], "read") == ["docs/readme.md"]
+
+
+def test_evaluation_table_uses_stored_rows() -> None:
+    assert eval_status(True, True, None, None) == "Correct"
+    assert eval_status(True, True, None, 0.4) == "Partial"
+    assert eval_status(False, None, True, None) == "Correct"
+    table = evaluation_table(
+        [
+            {
+                "n": 1,
+                "question": "<script>",
+                "category": "locate",
+                "status": "Incorrect",
+                "score": 0.2,
+                "notes": "",
+                "latency_ms": 10,
+            }
+        ]
+    )
+    assert "&lt;script&gt;" in table
+    assert "0.20" in table
+    assert "Incorrect" in table
+    linked = tree_html(
+        ["src/", "  app.py"],
+        {"src/app.py": "https://github.com/o/r/blob/abc/src/app.py"},
+    )
+    assert "src/" in linked
+    assert "https://github.com/o/r/blob/abc/src/app.py" in linked

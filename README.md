@@ -7,7 +7,8 @@ and answers questions about that repository.
 The site is a chat. Repositories are listed on the left, and the conversation
 with the selected one is on the right. The next question is sent to the model
 together with the history of that conversation. The GitHub sign-in button is
-at the top right.
+at the top right. Evaluation, also on the left, asks the existing question set
+about the selected repository once that repository is indexed and embedded.
 
 ## Layout
 
@@ -22,7 +23,7 @@ app/
   site.py          the Streamlit site
   web.py           HTTP API
   eval.py          quality check
-eval/              questions and small repositories used for the check
+  golden.yaml      the fixed question set
 tests/             automated checks
 migrations/        table updates. Settings are in alembic.ini
 docker-compose.yml database, indexing, and the site

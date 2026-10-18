@@ -15,7 +15,7 @@ from typing import Literal
 
 import yaml
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.ask import (
@@ -55,10 +55,10 @@ from app.providers import LLM, Embedder
 from app.settings import Settings
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-GOLDEN_PATH = REPO_ROOT / "eval" / "golden.yaml"
+GOLDEN_PATH = Path(__file__).resolve().parent / "golden.yaml"
 # The questions, the tests, and the task plan repeat the code in ordinary
 # words. Indexing them makes search return the exam instead of the code.
-EVAL_INDEX_SKIP = ("eval/", "tests/", "docs/development-plan.md")
+EVAL_INDEX_SKIP = ("app/golden.yaml", "tests/", "docs/development-plan.md")
 
 Category = Literal[
     "locate",
@@ -162,9 +162,16 @@ def _check_shape(golden: GoldenSet) -> None:
 
 
 def _check_ranges(golden: GoldenSet, repo_root: Path) -> None:
+    """Check expected lines on disk when a snapshot is still checked in.
+
+    The site asks the same questions of a repository that was indexed into
+    the database, so a missing snapshot is not an error here.
+    """
     by_id = {source.id: source for source in golden.sources}
     for case in golden.cases:
         root = repo_root / by_id[case.source].root
+        if not root.is_dir():
+            continue
         for location in case.expected_locations:
             _require_lines(root, location.path, location.start_line, location.end_line)
         if case.target_path is not None:
@@ -514,6 +521,23 @@ def app_version() -> str:
     return output.strip() or "unknown"
 
 
+def eval_block_reason(session: Session, source: Repository | None) -> str | None:
+    """Why this repository cannot be evaluated yet. None when it can."""
+    if source is None or source.status != "ready":
+        return "not_ready"
+    embedded = session.scalar(
+        select(func.count())
+        .select_from(CodeChunk)
+        .where(
+            CodeChunk.repository_id == source.id,
+            CodeChunk.embedding.is_not(None),
+        )
+    )
+    if not embedded:
+        return "not_embedded"
+    return None
+
+
 def run_eval(
     session_factory: Callable[[], Session],
     settings: Settings,
@@ -522,13 +546,16 @@ def run_eval(
     *,
     golden: GoldenSet | None = None,
     calibrate: bool = False,
+    repository_id=None,
 ) -> dict:
     """Index, ask, score, and store one run. Calibrate does not apply the gate."""
     golden = golden or load_golden()
     ask_settings = settings
     if calibrate:
         ask_settings = settings.model_copy(update={"evidence_distance_threshold": None})
-    sources = _ensure_sources(session_factory, settings, embedder, golden)
+    sources = _ensure_sources(
+        session_factory, settings, embedder, golden, repository_id
+    )
     with session_factory() as session:
         run = create_eval_run(
             session,
@@ -567,17 +594,54 @@ def run_eval(
     }
 
 
-def _ensure_sources(session_factory, settings, embedder, golden: GoldenSet) -> dict:
+def _ensure_sources(
+    session_factory, settings, embedder, golden: GoldenSet, repository_id
+) -> dict:
+    if repository_id is not None:
+        _require_embedded(session_factory, repository_id)
+        return {spec.id: repository_id for spec in golden.sources}
+    found = _ready_repository(session_factory, golden)
+    if found is not None:
+        return {spec.id: found for spec in golden.sources}
     fingerprint = _source_fingerprint(settings)
     ready: dict[str, object] = {}
     for spec in golden.sources:
-        found = _reuse(session_factory, spec, fingerprint)
-        if found is None:
-            found = _index_source(
+        if not (REPO_ROOT / spec.root).is_dir():
+            raise EvalFailure("not_indexed")
+        reused = _reuse(session_factory, spec, fingerprint)
+        if reused is None:
+            reused = _index_source(
                 session_factory, settings, embedder, spec, fingerprint
             )
-        ready[spec.id] = found
+        ready[spec.id] = reused
     return ready
+
+
+def _require_embedded(session_factory, repository_id) -> None:
+    with session_factory() as session:
+        source = session.get(Repository, repository_id)
+        reason = eval_block_reason(session, source)
+        if reason is not None:
+            raise EvalFailure(reason)
+
+
+def _ready_repository(session_factory, golden: GoldenSet):
+    """A repository someone already indexed, matching the question set's pin."""
+    spec = golden.sources[0]
+    with session_factory() as session:
+        sources = list(
+            session.scalars(
+                select(Repository).where(
+                    Repository.status == "ready",
+                    Repository.origin == spec.origin,
+                    Repository.commit_sha == spec.commit,
+                )
+            )
+        )
+        for source in sources:
+            if eval_block_reason(session, source) is None:
+                return source.id
+    return None
 
 
 def _reuse(session_factory, spec: SourceSpec, fingerprint: str):

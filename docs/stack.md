@@ -16,7 +16,7 @@ The MVP needs a small, well-known stack that one developer or an AI assistant ca
 | Database | PostgreSQL 16 with pgvector, SQLAlchemy 2, psycopg 3, Alembic |
 | Code parsing | tree-sitter with Python, TypeScript, and JavaScript grammars |
 | Markdown rendering | `markdown-it-py` with HTML disabled, sanitized with `nh3` |
-| Web UI | Streamlit. Repositories in the left column, the conversation on the right. An answer opens its stored retrieval trace in the same site. FastAPI remains the HTTP API. |
+| Web UI | Streamlit. Repositories in the left column. The selected repository has a chat and an Evaluation tab that asks questions of the index already in the database. An answer opens its stored retrieval trace in the same site. FastAPI remains the HTTP API. |
 | Auth | GitHub OAuth, signed session cookies |
 | Tests and lint | pytest, Ruff |
 

@@ -46,7 +46,7 @@ The first full workflow works in the browser after task 8: add a source, wait fo
 | Database | PostgreSQL 16 with pgvector, SQLAlchemy 2, psycopg 3, Alembic |
 | Code parsing | tree-sitter with Python, TypeScript, and JavaScript grammars |
 | Markdown rendering | `markdown-it-py` with HTML disabled, sanitized with `nh3` |
-| Web UI | Streamlit. The left column lists repositories; the right side is the chat. An answer opens its stored retrieval trace in the same site. |
+| Web UI | Streamlit. The left column lists repositories. The selected repository has a chat and an Evaluation tab over the index already in the database. An answer opens its stored retrieval trace in the same site. |
 | Auth | GitHub OAuth, signed session cookies |
 | Tests and lint | pytest, Ruff |
 
@@ -626,8 +626,8 @@ Tests against a fixture source in PostgreSQL, using `FakeEmbedder`:
 
 ### Requirements
 
-1. `eval/golden.yaml` with the fields in `evaluation.md`, validated by a Pydantic schema. Expected paths and line ranges must exist at the pinned commit.
-2. One source: the indexed Sherlock snapshot at commit `e40a45ec2a074b90703b3b4b842c8a3adbd6ada3`, scanned as a fixture from `eval/fixtures/sherlock`. Its tests stay in the index because several questions ask about them.
+1. `app/golden.yaml` with the fields in `evaluation.md`, validated by a Pydantic schema. Expected paths and line ranges are scored against the indexed repository.
+2. One source: questions about Sherlock at commit `e40a45ec2a074b90703b3b4b842c8a3adbd6ada3`, asked of a repository the user has already indexed and embedded. Its tests stay in the index because several questions ask about them.
 3. 80 cases: 20 locate, 15 explain, 10 structure, 15 docs, 15 unanswerable, 5 injection.
 4. About 30 hand-labelled claims for checking the judge.
 5. `python -m app.eval run` stores an `EvalRun` with a config snapshot and one `Evaluation` per case.

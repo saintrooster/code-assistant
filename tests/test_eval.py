@@ -13,6 +13,10 @@ from app.db import (
     Query,
     Repository,
     User,
+    create_chunk,
+    create_file,
+    create_source,
+    create_user,
 )
 from app.eval import (
     EXPECTED_COUNTS,
@@ -91,7 +95,48 @@ def test_threshold_stops_at_most_five_percent_of_answerable() -> None:
     assert sum(distance > threshold for distance in unanswerable) == 5
 
 
+def _indexed_repository(factory) -> None:
+    """A ready repository with embeddings, so evaluation does not scan a snapshot."""
+    with factory() as session:
+        user = create_user(session, EVAL_EMAIL)
+        source = create_source(
+            session,
+            user.id,
+            source_kind="github",
+            origin="sherlock-project/sherlock",
+        )
+        source.status = "ready"
+        source.commit_sha = "e40a45ec2a074b90703b3b4b842c8a3adbd6ada3"
+        for path in ("sherlock_project/sherlock.py", "tests/test_version.py"):
+            file = create_file(
+                session,
+                user.id,
+                source.id,
+                path=path,
+                file_kind="code",
+                language="python",
+                text="print('ok')\n",
+                byte_size=12,
+                line_count=1,
+                redaction_count=0,
+            )
+            create_chunk(
+                session,
+                user.id,
+                file.id,
+                ordinal=0,
+                chunk_kind="code",
+                start_line=1,
+                end_line=1,
+                text="print('ok')\n",
+                token_count=2,
+                embedding=[0.1, 0.2, 0.3, 0.4],
+            )
+        session.commit()
+
+
 def test_refresh_runs_every_golden_question_again(factory) -> None:
+    _indexed_repository(factory)
     page = rerun_report(factory, settings(), FakeEmbedder(), FakeLLM("supported"))
     assert "Порог не пройден" in page
     with factory() as session:
@@ -158,6 +203,7 @@ def test_gate_fails_when_a_threshold_is_missed() -> None:
 
 
 def test_eval_command_runs_on_fixtures(factory, capsys) -> None:
+    _indexed_repository(factory)
     code = main(
         ["run"],
         session_factory=factory,

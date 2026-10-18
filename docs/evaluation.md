@@ -2,6 +2,8 @@
 
 Answer quality is measured offline, against a versioned golden set, before each release. Production does not score answers on the user path. It records a full retrieval trace for every query, so any bad answer can be reproduced and added to the set.
 
+The site's Evaluation tab shows the same report as the previous board. It asks `app/golden.yaml` of the repository selected in the chat, using the index already stored in the database. The tab does nothing until that repository is ready and its embeddings are stored.
+
 This document defines how NFR-006 and NFR-007 in [02-requirements.md](02-requirements.md) are measured.
 
 ## Why offline first
@@ -14,7 +16,7 @@ This document defines how NFR-006 and NFR-007 in [02-requirements.md](02-require
 
 ## Golden set
 
-The set is a versioned file in the project repository, `eval/golden.yaml`. Each case pins its source to a commit, so the expected lines stay valid. The checked-in set asks about `sherlock-project/sherlock` at commit `e40a45ec2a074b90703b3b4b842c8a3adbd6ada3`, the repository already indexed for testing. A snapshot of that commit is stored at `eval/fixtures/sherlock` and scanned as one fixture. `expected_locations` are used only by the scorer. `expected_facts` record what a good answer should say; they are not sent to the answering model and are not matched as an exact substring.
+The set is a versioned file in the project repository, `app/golden.yaml`. Each case pins its source to a commit, so the expected lines stay valid. The checked-in set asks about `sherlock-project/sherlock` at commit `e40a45ec2a074b90703b3b4b842c8a3adbd6ada3`. The site asks those questions of a repository the user has already indexed. `expected_locations` are used only by the scorer. `expected_facts` record what a good answer should say; they are not sent to the answering model and are not matched as an exact substring.
 
 | Field | Meaning |
 | --- | --- |
