@@ -119,21 +119,29 @@ async function ask(form) {
       stream.className = "bubble assistant answer-failed";
       return;
     }
+    let complete = false;
+    let draft = "";
     await readEvents(response, (name, data) => {
       if (name === "token") {
-        stream.textContent += data.text || "";
+        draft += data.text || "";
+        const prefix = draft.trimStart();
+        const hidden = "INSUFFICIENT_EVIDENCE".startsWith(prefix) || prefix.startsWith("INSUFFICIENT_EVIDENCE");
+        stream.textContent = "Generating answer…" + (hidden ? "" : "\n" + draft);
         scrollChat();
       } else if (name === "error") {
-        stream.textContent = data.message || "The question failed.";
+        complete = true;
+        stream.textContent = data.display_message || "The request failed.";
         stream.className = "bubble assistant answer-failed";
         final.replaceChildren();
       } else if (name === "final") {
+        complete = true;
         stream.hidden = true;
         stream.textContent = "";
         final.innerHTML = data.html || "";
         scrollChat();
       }
     });
+    if (!complete) throw new Error("Stream interrupted");
   } catch {
     stream.textContent = "The request failed.";
     stream.className = "bubble assistant answer-failed";

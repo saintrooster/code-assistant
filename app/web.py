@@ -7,10 +7,11 @@ import re
 import secrets
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from html import escape
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
+from typing import Literal
 from urllib.parse import urlencode, urlparse
 
 import anyio
@@ -41,6 +42,7 @@ from app.ask import (
     TokenEvent,
     answer_question,
     github_permalink,
+    visible_answer,
 )
 from app.db import (
     Citation,
@@ -500,7 +502,7 @@ def _conversation(
             html = render_template(
                 "answer.html",
                 status="failed",
-                message=query.error_code or "The question failed.",
+                message=visible_answer("failed", None, query.error_code),
                 sources=[],
             )
         else:
@@ -539,6 +541,7 @@ def _stored_sources(db: Session, source: Repository, query_id: uuid.UUID) -> lis
             )
         locations.append(
             SimpleNamespace(
+                ordinal=item.ordinal,
                 path=path,
                 symbol_name=chunk.symbol_name if chunk is not None else None,
                 section_title=chunk.section_title if chunk is not None else None,
@@ -646,6 +649,8 @@ class QuestionIn(BaseModel):
     target_path: str | None = None
     target_start_line: int | None = None
     target_end_line: int | None = None
+    # None keeps the server default (ANSWER_MODE).
+    mode: Literal["classic", "agentic"] | None = None
 
 
 class SourceOut(BaseModel):
@@ -674,7 +679,7 @@ def create_app(
 ) -> FastAPI:
     settings = settings or Settings()
     oauth = oauth or GitHubOAuth(settings)
-    clock = now or (lambda: datetime.now(timezone.utc))
+    clock = now or (lambda: datetime.now(UTC))
     factory = session_factory or _default_factory(settings)
     app = FastAPI()
     app.state.settings = settings
@@ -898,7 +903,11 @@ def create_app(
             source,
             question,
             target,
-            settings=app.state.settings,
+            settings=(
+                app.state.settings.model_copy(update={"answer_mode": body.mode})
+                if body.mode
+                else app.state.settings
+            ),
             embedder=app.state.embedder,
             llm=app.state.llm,
         )
@@ -1093,11 +1102,16 @@ def _sse(event: Event, source_id: uuid.UUID | None = None) -> str:
         payload = {"text": event.text}
         name = "token"
     elif isinstance(event, ErrorEvent):
-        payload = {"code": event.code, "message": event.message}
+        payload = {
+            "code": event.code,
+            "message": event.message,
+            "display_message": visible_answer("failed", None, event.code),
+        }
         name = "error"
     else:
         assert isinstance(event, FinalEvent)
         payload = event.model_dump(mode="json")
+        payload["answer"] = visible_answer(event.status, event.answer)
         payload["html"] = render_final(
             source_id or uuid.UUID(int=0),
             event.status,

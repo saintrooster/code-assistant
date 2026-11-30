@@ -1,7 +1,7 @@
 """HTTP API: auth, sources, limits, streaming, and ownership."""
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlparse
 
 import anyio
@@ -197,7 +197,7 @@ def test_indexing_busy_and_quota(api) -> None:
             source_kind="documentation",
             origin=f"notes-{index}.md",
             status="ready",
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
         )
         session.add(source)
     session.commit()
@@ -262,7 +262,7 @@ def test_question_rate_limit(api) -> None:
                 origin="user",
                 question="earlier",
                 status="answered",
-                created_at=datetime.now(timezone.utc),
+                created_at=datetime.now(UTC),
             )
         )
     session.commit()

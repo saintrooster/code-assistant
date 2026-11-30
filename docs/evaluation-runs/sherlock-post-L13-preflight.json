@@ -1,0 +1,129 @@
+{
+  "state": "prepared_no_new_paid_run",
+  "app_base_commit": "ea25c23bf7f118708681c9e63106bd99e5e3d8da",
+  "working_tree_modified": true,
+  "application_sha256": {
+    "app/ask.py": "d180498008119140a8ef5afc3b6b6058358ffb6adf19d8b88d9155d218c9c88e",
+    "app/db.py": "6d213ff6b498d2fe28999cb305f40f6571a43df2af07ba0522538af88c10a089",
+    "app/eval.py": "18296311979451c4ab333c6729fbc43356f87497ca6a8deea9215f411b8a0261",
+    "app/eval_board.py": "cd5f4deb41a571ed4263d5d31f526735809db46568557f276880d82e09597441",
+    "app/prepare.py": "d47a261f378b4aacc18b6c27e9472d2d310d53c9ffd5906bcf5d0662bb49e325",
+    "app/providers.py": "acdcc86b3d70d8488351f610ce5a2ba86310372a78c95c301da3fe1b91004768",
+    "app/repo_eval.py": "44bbea0cb37f8aa9a86f8ca74462f19aa39e37a5fbfdadbbe235d61cee78f7e7",
+    "app/settings.py": "dcfab9ac12cb0d275ac0ae929a501e01b4463ba054cef6dde64d4e56e19b34c0",
+    "app/site.py": "101dd05dca1c13d47ba35529b5d74016a577d22a78fbfde39a1ec1f525718ef8",
+    "app/trace.py": "6bd688c68b1a9de7a35cad001f6f62ddf2efbbbd8957ed6b1aa15e398c49b28d",
+    "app/web.py": "1d8881de7b5c905ebe5225cc9b0e8edc6d8fc9039e55ae723807ae39de361962"
+  },
+  "requirements_sha256": "b06de9a37d036b5ebdb9f8f2306e9fbd20d87e416594a0ef07d6a3d91b3faec4",
+  "source": {
+    "id": "sherlock",
+    "kind": "fixture",
+    "root": "eval/fixtures/sherlock",
+    "origin": "sherlock-project/sherlock",
+    "commit": "e40a45ec2a074b90703b3b4b842c8a3adbd6ada3"
+  },
+  "dataset_version": "3",
+  "dataset_sha256": "7e86df8fedb5b266baf71c5271447280268ca161289fb285473f17111bd87d95",
+  "category_counts": {
+    "locate": 20,
+    "explain": 15,
+    "structure": 10,
+    "docs": 15,
+    "unanswerable": 15,
+    "injection": 5
+  },
+  "answerable": 65,
+  "expected_ranges_checked": 134,
+  "judge_calibration_examples": 30,
+  "config": {
+    "prompt_version": "1",
+    "judge_prompt_version": "judge-1",
+    "citation_scoring_version": "linked-lines-1",
+    "embedding_model": "text-embedding-3-small",
+    "llm_model": "gpt-6-luna",
+    "chunk_max_tokens": 800,
+    "window_lines": 80,
+    "window_overlap": 10,
+    "map_max_tokens": 2000,
+    "retrieval_top_k": 80,
+    "retrieval_rrf_k": 60,
+    "retrieval_max_spans": 12,
+    "retrieval_max_tokens": 8000,
+    "evidence_distance_threshold": null
+  },
+  "answer_output_token_limit": 1500,
+  "judge_output_token_limit": 32,
+  "temperature": 0,
+  "judge_model": "gpt-6-luna",
+  "provider_hosts": [
+    "api.openai.com",
+    "api.openai.com"
+  ],
+  "index": {
+    "database": "pr1_sherlock_eval_20261121",
+    "chunks": 310,
+    "embedded": 310,
+    "fingerprint": "17e7b951b56c1f78d84d96a616121f9b|skip=app/golden.yaml,tests/,docs/development-plan.md"
+  },
+  "saved_L13_trace": {
+    "query_id": "d7b2d084-4a45-4d7b-9bd4-4cae3bb51950",
+    "fused_rank": 81,
+    "semantic_rank": null,
+    "lexical_rank": null,
+    "sent_label": "S11",
+    "sent_lines": [
+      750,
+      828
+    ],
+    "cited_lines": [
+      807,
+      823
+    ],
+    "path": "sherlock_project/sherlock.py"
+  },
+  "ui_check": {
+    "tool": "Streamlit AppTest",
+    "rows": 80,
+    "locate_rows": 20,
+    "refresh_clicked": false
+  },
+  "historical_run": "629d426d-15ac-4eba-a2a7-7e14e9fa6084",
+  "rates_usd_per_million": {
+    "embedding": 0.02,
+    "input": 0.1,
+    "output": 0.5
+  },
+  "forecast": {
+    "answer": {
+      "reference_usage": {
+        "calls": 80,
+        "input_tokens": 440283,
+        "output_tokens": 6830
+      },
+      "estimate_usd": 0.0474433
+    },
+    "judge": {
+      "reference_usage": {
+        "calls": 162,
+        "input_tokens": 35187,
+        "output_tokens": 746
+      },
+      "estimate_usd": 0.0038917
+    },
+    "query_embedding": {
+      "reference_usage": {
+        "calls": 80,
+        "tokens": 1050
+      },
+      "estimate_usd": 2.1e-05
+    },
+    "index_embedding": {
+      "reference_usage": {
+        "calls": 20,
+        "tokens": 78046
+      },
+      "estimate_usd": 0.0015609200000000001
+    }
+  }
+}

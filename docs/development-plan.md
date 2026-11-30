@@ -130,8 +130,6 @@ File `app/prepare.py`.
 
 Error codes: `invalid_url`, `not_found`, `ref_not_found`, `download_too_large`, `unsafe_archive`, `unsupported_upload`, `no_indexable_files`, `too_many_files`, `too_much_text`. Transient codes: `github_rate_limited`, `github_unavailable`, `timeout`.
 
-`python main.py <github-url-or-file>` prints the report, for manual checks.
-
 ### Requirements
 
 Project setup, needed once:

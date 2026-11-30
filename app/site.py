@@ -6,7 +6,7 @@ Run with: streamlit run streamlit_app.py
 import html
 import secrets
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
 import httpx
@@ -48,13 +48,15 @@ from app.db import (
 )
 from app.eval import (
     METRIC_BANDS,
+    METRIC_LABELS,
     EvalFailure,
+    benchmark_scope,
     eval_block_reason,
+    format_metric,
     load_golden,
     metric_band,
     run_eval,
 )
-from app.eval_board import LABELS, _format
 from app.prepare import ScanError, parse_github_url
 from app.providers import LLM, Embedder
 from app.repo_eval import source_tree_lines
@@ -80,6 +82,17 @@ from app.web import (
 
 SESSION_MAX_AGE = 14 * 24 * 60 * 60
 STATE_MAX_AGE = 10 * 60
+AGENTIC_KEY = "agentic-mode"
+
+
+def chosen_mode(settings: Settings, agentic: bool | None) -> Settings:
+    """The settings for one question. The toggle wins; unset keeps the default."""
+    if agentic is None:
+        return settings
+    mode = "agentic" if agentic else "classic"
+    if settings.answer_mode == mode:
+        return settings
+    return settings.model_copy(update={"answer_mode": mode})
 
 
 def sign_user(settings: Settings, user_id: str) -> str:
@@ -433,9 +446,7 @@ def format_index_progress(
 
 
 def _signed_out(settings: Settings) -> None:
-    st.markdown(
-        "<div class='brand-title'>Code Assistant</div>", unsafe_allow_html=True
-    )
+    st.markdown("<div class='brand-title'>Code Assistant</div>", unsafe_allow_html=True)
     st.caption("Chat with any repository")
     st.info("Sign in with GitHub to add a repository and ask questions about it.")
     oauth = GitHubOAuth(settings)
@@ -652,10 +663,17 @@ def _workspace(settings: Settings, owner: uuid.UUID) -> None:
                         query.id,
                         query.question,
                         link_source_markers(
-                            visible_answer(query.answer or query.error_code),
+                            visible_answer(
+                                query.status, query.answer, query.error_code
+                            ),
                             origin=shown.origin,
                             commit_sha=shown.commit_sha,
                             spans=spans.get(query.id, {}),
+                        )
+                        + (
+                            "\n\n:gray[_Agentic mode_]"
+                            if query.answer_mode == "agentic"
+                            else ""
                         ),
                     )
                     for query in queries
@@ -737,6 +755,8 @@ def _repo_header(
                 bits.append("Private")
             elif meta.get("private") is False:
                 bits.append("Public")
+        if shown.source_kind == "github" and shown.commit_sha:
+            bits.append(f"commit {shown.commit_sha[:12]}")
         bits.append(status)
         if stage:
             bits.append(stage)
@@ -864,6 +884,17 @@ def _assistant_message(
 
 def _composer(settings: Settings, owner: uuid.UUID, source_id: uuid.UUID) -> None:
     st.markdown("<span class='composer-anchor'></span>", unsafe_allow_html=True)
+    st.toggle(
+        "Agentic mode",
+        key=AGENTIC_KEY,
+        value=settings.answer_mode == "agentic",
+        help=(
+            "Off: one hybrid search, then the answer. "
+            "On: a LangGraph agent calls permitted read-only tools "
+            "(search, symbol lookup, line ranges), keeps only relevant snippets "
+            "and then answers. Slower and uses more tokens."
+        ),
+    )
     with st.form("chat-composer", clear_on_submit=True, border=False):
         attach, field, send_col = st.columns(
             [0.08, 0.84, 0.08], vertical_alignment="center", gap="small"
@@ -938,23 +969,25 @@ def _evaluation(settings: Settings, owner: uuid.UUID, source_id: uuid.UUID) -> N
     title, action = st.columns([3, 1], vertical_alignment="center")
     with title:
         st.markdown("<div class='page-title'>Evaluation</div>", unsafe_allow_html=True)
-        st.caption(
-            "Тот же набор вопросов, что и раньше. Он задаётся выбранному репозиторию "
-            "по индексу, который уже лежит в базе."
-        )
+        st.caption("Release gate on 80 labelled Sherlock questions.")
+    golden = load_golden()
+    scope = benchmark_scope(owner, source_id, golden)
     with _session(settings) as db:
         source = get_source(db, owner, source_id)
-        reason = eval_block_reason(db, source)
-        passed, summary, rows = _latest_eval_rows(db)
+        reason = eval_block_reason(db, source, golden.sources[0])
+        passed, summary, rows = _latest_eval_rows(db, scope, golden)
+    if reason == "dataset_mismatch":
+        st.info("There is no labelled question set for this repository version.")
+        return
     with action:
         run = reason is None and st.button(
-            "Обновить", type="primary", key=f"eval-run-{source_id}"
+            "Run evaluation", type="primary", key=f"eval-run-{source_id}"
         )
     if reason == "not_embedded":
-        st.info("Эмбеддинги ещё не записаны в базу. Оценка начнётся после индексации.")
+        st.info("Embeddings are not stored yet. Evaluation starts after indexing.")
         return
     if reason is not None:
-        st.info("Оценка начнётся, когда этот репозиторий будет проиндексирован.")
+        st.info("Evaluation starts once this repository is indexed.")
         return
     if run:
         factory = _factory(settings.database_url)
@@ -965,14 +998,16 @@ def _evaluation(settings: Settings, owner: uuid.UUID, source_id: uuid.UUID) -> N
                 Embedder(settings),
                 LLM(settings),
                 repository_id=source_id,
+                owner_id=owner,
+                golden=golden,
             )
         except EvalFailure as error:
             st.error(error.code)
             return
-        passed = result["passed"]
-        summary = result["summary"]
         with _session(settings) as db:
-            _, _, rows = _latest_eval_rows(db)
+            passed, summary, rows = _latest_eval_rows(
+                db, scope, golden, result["run_id"]
+            )
     _metric_row(passed, summary)
     categories = sorted({str(row["category"]) for row in rows if row["category"]})
     picked = st.selectbox("Category", ["All categories", *categories])
@@ -986,12 +1021,12 @@ def _evaluation(settings: Settings, owner: uuid.UUID, source_id: uuid.UUID) -> N
 
 def _metric_row(passed: bool | None, summary: dict | None) -> None:
     if not summary:
-        st.caption("Оценки ещё нет. Нажми «Обновить», чтобы прогнать набор.")
+        st.caption("No evaluation yet. Press Run evaluation to ask the labelled set.")
         return
     if passed is True:
-        st.markdown("**Порог пройден**")
+        st.markdown("**Release gate passed**")
     elif passed is False:
-        st.markdown("**Порог не пройден**")
+        st.markdown("**Release gate failed**")
     overall = summary.get("overall") or {}
     names = [name for name in METRIC_BANDS if overall.get(name) is not None]
     for start in range(0, len(names), 4):
@@ -1005,8 +1040,8 @@ def _metric_row(passed: bool | None, summary: dict | None) -> None:
                 "yellow": "#fbbf24",
                 "red": "#f87171",
             }.get(band, "#9aa6b8")
-            label = html.escape(LABELS.get(name, name))
-            shown = html.escape(_format(name, value))
+            label = html.escape(METRIC_LABELS.get(name, name))
+            shown = html.escape(format_metric(name, value))
             column.markdown(
                 "<div class='metric-card'>"
                 f"<div class='metric-label'>{label}</div>"
@@ -1016,14 +1051,22 @@ def _metric_row(passed: bool | None, summary: dict | None) -> None:
             )
     failures = summary.get("gate_failures") or []
     if failures:
-        st.caption("Что не прошло: " + ", ".join(str(item) for item in failures))
+        st.caption("Failed checks: " + ", ".join(str(item) for item in failures))
 
 
-def _latest_eval_rows(db) -> tuple[bool | None, dict | None, list[dict]]:
+def _latest_eval_rows(
+    db, scope, golden, run_id=None
+) -> tuple[bool | None, dict | None, list[dict]]:
+    statement = select(EvalRun).where(
+        EvalRun.config.contains({"benchmark": scope}),
+        EvalRun.eval_set_version == golden.version,
+        EvalRun.finished_at.is_not(None),
+        EvalRun.summary.is_not(None),
+    )
+    if run_id is not None:
+        statement = statement.where(EvalRun.id == run_id)
     run = db.scalar(
-        select(EvalRun)
-        .where(EvalRun.summary.is_not(None))
-        .order_by(EvalRun.finished_at.desc())
+        statement.order_by(EvalRun.finished_at.desc(), EvalRun.id.desc()).limit(1)
     )
     if run is None or not run.summary:
         return None, None, []
@@ -1033,7 +1076,7 @@ def _latest_eval_rows(db) -> tuple[bool | None, dict | None, list[dict]]:
     if query_ids:
         for query in db.scalars(select(Query).where(Query.id.in_(query_ids))):
             questions[query.id] = query.question
-    categories = {case.id: case.category for case in load_golden().cases}
+    categories = {case.id: case.category for case in golden.cases}
     rows = []
     for index, row in enumerate(sorted(stored, key=lambda item: item.case_id), start=1):
         rows.append(
@@ -1167,7 +1210,10 @@ def _trace_page(settings: Settings, owner: uuid.UUID, raw: str) -> None:
         view = _trace_view(query, contexts, chunks, stored)
         origin = source.origin if source is not None else None
         commit_sha = source.commit_sha if source is not None else None
-    _show_trace(view, origin, commit_sha)
+        steps = (
+            list(query.agent_steps or []) if query.answer_mode == "agentic" else None
+        )
+    _show_trace(view, origin, commit_sha, steps)
 
 
 def _chunks(db, chunk_ids: set[uuid.UUID]) -> dict[uuid.UUID, CodeChunk]:
@@ -1233,9 +1279,25 @@ def _trace_chunk(row, chunk: CodeChunk | None) -> TraceChunk:
     )
 
 
-def _show_trace(view: TraceView, origin: str | None, commit_sha: str | None) -> None:
+def _show_trace(
+    view: TraceView,
+    origin: str | None,
+    commit_sha: str | None,
+    steps: list[dict] | None = None,
+) -> None:
     for line in request_lines(view.request):
         st.write(line)
+    if steps is not None:
+        st.write("Mode: agentic")
+        st.subheader("Agent steps")
+        st.caption(
+            "Tool calls, policy decisions and guardrails, in order. "
+            "A denied call did not run."
+        )
+        if steps:
+            st.dataframe(agent_step_rows(steps), hide_index=True)
+        else:
+            st.caption("None.")
     st.caption(
         "The exact prompt sent to the model is not stored. "
         "The chunks below are the ones that were included."
@@ -1261,7 +1323,9 @@ def _show_trace(view: TraceView, origin: str | None, commit_sha: str | None) -> 
     }
     st.markdown(
         link_source_markers(
-            visible_answer(view.request.answer or view.request.error_code),
+            visible_answer(
+                view.request.status, view.request.answer, view.request.error_code
+            ),
             origin=origin,
             commit_sha=commit_sha,
             spans=spans,
@@ -1273,6 +1337,25 @@ def _show_trace(view: TraceView, origin: str | None, commit_sha: str | None) -> 
         st.dataframe(rows, hide_index=True)
     else:
         st.caption("None.")
+
+
+def agent_step_rows(steps: list[dict]) -> list[dict[str, str]]:
+    """One readable row per step of the agent graph."""
+    rows = []
+    for number, entry in enumerate(steps, start=1):
+        node = str(entry.get("node", ""))
+        details = {
+            key: value for key, value in entry.items() if key not in ("node", "result")
+        }
+        rows.append(
+            {
+                "#": str(number),
+                "step": node,
+                "result": str(entry.get("result", entry.get("decision", ""))),
+                "details": ", ".join(f"{k}={v}" for k, v in details.items()),
+            }
+        )
+    return rows
 
 
 def _trace_table(title: str, chunks: tuple[TraceChunk, ...]) -> None:
@@ -1355,35 +1438,53 @@ def _ask(
     with column:
         st.markdown("<span class='assistant-anchor'></span>", unsafe_allow_html=True)
         box = st.empty()
-        parts: list[str] = []
-
-        def tokens():
-            with _session(settings) as db:
-                since = datetime.now(timezone.utc) - timedelta(minutes=1)
-                if _recent_questions(db, owner, since) >= settings.questions_per_minute:
-                    yield "Too many questions. Try again in a minute."
-                    return
-                source = get_source(db, owner, source_id)
-                if source is None or source.status != "ready":
-                    yield "This repository is not ready yet."
-                    return
-                embedder = Embedder(settings)
-                llm = LLM(settings)
-                for event in answer_question(
-                    db, source, question, settings=settings, embedder=embedder, llm=llm
-                ):
-                    if isinstance(event, TokenEvent):
-                        parts.append(event.text)
-                        yield event.text
-                    elif isinstance(event, ErrorEvent):
-                        yield event.message
-                    elif isinstance(event, FinalEvent):
-                        parts.clear()
-                        parts.append(event.answer)
-
-        box.write_stream(tokens)
-        if parts:
-            box.markdown(parts[-1] if len(parts) == 1 else "".join(parts))
+        with _session(settings) as db:
+            since = datetime.now(UTC) - timedelta(minutes=1)
+            if _recent_questions(db, owner, since) >= settings.questions_per_minute:
+                box.error("Too many questions. Try again in a minute.")
+                return
+            source = get_source(db, owner, source_id)
+            if source is None or source.status != "ready":
+                box.error("This repository is not ready yet.")
+                return
+            stream = answer_question(
+                db,
+                source,
+                question,
+                settings=chosen_mode(settings, st.session_state.get(AGENTIC_KEY)),
+                embedder=Embedder(settings),
+                llm=LLM(settings),
+            )
+            draft = ""
+            for event in stream:
+                if isinstance(event, TokenEvent):
+                    draft += event.text
+                    prefix = draft.lstrip()
+                    hidden = "INSUFFICIENT_EVIDENCE".startswith(
+                        prefix
+                    ) or prefix.startswith("INSUFFICIENT_EVIDENCE")
+                    try:
+                        box.text(
+                            "Generating answer…" + ("" if hidden else "\n" + draft)
+                        )
+                    except BaseException:
+                        # Streamlit can interrupt rendering on a rerun or disconnect.
+                        # Closing the generator records client_closed before rollback.
+                        stream.close()
+                        db.commit()
+                        raise
+                elif isinstance(event, ErrorEvent):
+                    box.error(visible_answer("failed", None, event.code))
+                elif isinstance(event, FinalEvent):
+                    spans = _span_lines(db, [event.query_id]).get(event.query_id, {})
+                    box.markdown(
+                        link_source_markers(
+                            visible_answer(event.status, event.answer),
+                            origin=source.origin,
+                            commit_sha=source.commit_sha,
+                            spans=spans,
+                        )
+                    )
     st.rerun()
 
 
@@ -1475,9 +1576,7 @@ def _busy_or_full(settings: Settings, db, owner: uuid.UUID) -> bool:
     if _active_jobs(db, owner):
         st.error("Wait until the current source finishes indexing.")
         return True
-    start = datetime.now(timezone.utc).replace(
-        hour=0, minute=0, second=0, microsecond=0
-    )
+    start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     created_today = sum(
         1 for source in list_sources(db, owner) if source.created_at >= start
     )

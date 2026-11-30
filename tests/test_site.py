@@ -60,13 +60,19 @@ def test_oauth_state_and_site_redirect() -> None:
 
 def test_a_bare_insufficient_token_is_shown_as_a_sentence() -> None:
     sentence = "The indexed material does not provide sufficient support for an answer."
-    assert visible_answer("INSUFFICIENT_EVIDENCE") == sentence
-    assert visible_answer("INSUFFICIENT_EVIDENCE\nThe README is missing.") == (
-        sentence + "\n\nThe README is missing."
+    assert visible_answer("insufficient", "INSUFFICIENT_EVIDENCE") == sentence
+    assert (
+        visible_answer("insufficient", "INSUFFICIENT_EVIDENCE\nThe README is missing.")
+        == sentence
     )
     assert (
-        visible_answer(sentence + "\n\nUnverified:\nВас зовут Роман.")
-        == "Вас зовут Роман."
+        visible_answer("insufficient", sentence + "\n\nUnverified:\nВас зовут Роман.")
+        == sentence
+    )
+    assert visible_answer("insufficient", "Plain legacy text") == sentence
+    assert (
+        visible_answer("failed", "Partial output", "timeout")
+        == "The request failed (timeout)."
     )
     assert (
         format_index_progress("embed", 912, 9728, 14124)

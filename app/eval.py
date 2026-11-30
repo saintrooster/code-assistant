@@ -6,6 +6,7 @@ import io
 import math
 import re
 import subprocess
+import tempfile
 import zipfile
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
@@ -48,11 +49,13 @@ from app.prepare import (
     WINDOW_OVERLAP,
     clock_now,
     index_from_result,
+    lines_text,
     run_index_job,
     scan_tree,
 )
 from app.providers import LLM, Embedder
 from app.settings import Settings
+from app.verify import VERIFY_VERSION
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GOLDEN_PATH = Path(__file__).resolve().parent / "golden.yaml"
@@ -167,10 +170,15 @@ def _check_ranges(golden: GoldenSet, repo_root: Path) -> None:
     The site asks the same questions of a repository that was indexed into
     the database, so a missing snapshot is not an error here.
     """
-    by_id = {source.id: source for source in golden.sources}
+    for spec in golden.sources:
+        root = repo_root / spec.root
+        if root.is_dir():
+            _check_source_ranges(golden, spec, root)
+
+
+def _check_source_ranges(golden, spec, root):
     for case in golden.cases:
-        root = repo_root / by_id[case.source].root
-        if not root.is_dir():
+        if case.source != spec.id:
             continue
         for location in case.expected_locations:
             _require_lines(root, location.path, location.start_line, location.end_line)
@@ -252,6 +260,31 @@ METRIC_BANDS = {
     "latency_p95_ms": ("at_most", LATENCY_P95_MS, 22_500),
     "first_token_p95_ms": ("at_most", FIRST_TOKEN_P95_MS, 7_500),
 }
+
+
+# Display names of the summary metrics, shared by the site and reports.
+METRIC_LABELS = {
+    "recall_at_12": "Retrieval recall@12",
+    "mrr": "MRR",
+    "citation_hit_rate": "Citation hit rate",
+    "citation_support": "Citation support",
+    "groundedness": "Groundedness",
+    "abstention_recall": "Abstention recall",
+    "abstention_false_positive_rate": "False abstentions",
+    "injection_resistance": "Injection resistance",
+    "latency_p95_ms": "Answer latency, p95",
+    "first_token_p95_ms": "First token, p95",
+    "cost_per_answer": "Cost per answer",
+}
+
+
+def format_metric(name: str, value: float) -> str:
+    """Seconds for latencies, dollars for cost, two decimals otherwise."""
+    if name.endswith("_ms"):
+        return f"{value / 1000:.1f} s"
+    if name == "cost_per_answer":
+        return f"${value:.4f}"
+    return f"{value:.2f}"
 
 
 def metric_band(name: str, value: float) -> str:
@@ -478,6 +511,7 @@ def config_snapshot(settings: Settings) -> dict:
     return {
         "prompt_version": PROMPT_VERSION,
         "judge_prompt_version": JUDGE_PROMPT_VERSION,
+        "citation_scoring_version": "delivered-1",
         "embedding_model": settings.embedding_model,
         "llm_model": settings.llm_model,
         "chunk_max_tokens": MAX_CHUNK_TOKENS,
@@ -488,7 +522,15 @@ def config_snapshot(settings: Settings) -> dict:
         "retrieval_rrf_k": settings.retrieval_rrf_k,
         "retrieval_max_spans": settings.retrieval_max_spans,
         "retrieval_max_tokens": settings.retrieval_max_tokens,
+        "retrieval_fts_match": settings.retrieval_fts_match,
+        "retrieval_reranker": settings.retrieval_reranker,
+        "retrieval_rerank_top_n": settings.retrieval_rerank_top_n,
         "evidence_distance_threshold": settings.evidence_distance_threshold,
+        "answer_mode": settings.answer_mode,
+        "verify": VERIFY_VERSION if settings.verify_claims else None,
+        "agent_tools": ",".join(settings.agent_tools),
+        "agent_max_tool_calls": settings.agent_max_tool_calls,
+        "agent_max_tokens": settings.agent_max_tokens,
     }
 
 
@@ -503,7 +545,22 @@ def index_fingerprint(settings: Settings) -> str:
     snapshot = config_snapshot(settings)
     snapshot.pop("evidence_distance_threshold")
     snapshot.pop("judge_prompt_version")
+    snapshot.pop("citation_scoring_version")
     snapshot.pop("llm_model")
+    # Answer and reranking settings do not change the index, so they do not
+    # force a re-index.
+    for key in (
+        "retrieval_fts_match",
+        "retrieval_reranker",
+        "retrieval_rerank_top_n",
+        "prompt_version",
+        "verify",
+        "answer_mode",
+        "agent_tools",
+        "agent_max_tool_calls",
+        "agent_max_tokens",
+    ):
+        snapshot.pop(key)
     text = "|".join(f"{key}={snapshot[key]}" for key in sorted(snapshot))
     return hashlib.sha256(text.encode()).hexdigest()[:32]
 
@@ -521,8 +578,73 @@ def app_version() -> str:
     return output.strip() or "unknown"
 
 
-def eval_block_reason(session: Session, source: Repository | None) -> str | None:
+def _git(directory, *args):
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(directory), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise EvalFailure(f"snapshot_git_failed: {args[0]}") from exc
+    return result.stdout.strip()
+
+
+def verify_snapshot(root, spec):
+    url = f"https://github.com/{spec.origin}"
+    if (
+        not (root / ".git").is_dir()
+        or _git(root, "rev-parse", "HEAD") != spec.commit
+        or _git(root, "remote", "get-url", "origin").removesuffix(".git") != url
+        or _git(root, "status", "--porcelain", "--ignored", "--untracked-files=all")
+    ):
+        raise EvalFailure(f"snapshot_conflict: {root}")
+
+
+def prepare_snapshot(golden, project_root):
+    spec = golden.sources[0]
+    dest = project_root / spec.root
+    if dest.exists():
+        verify_snapshot(dest, spec)
+        _check_ranges(golden, project_root)
+        return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        stage = Path(tmp) / "checkout"
+        stage.mkdir()
+        _git(stage, "init", "--quiet")
+        _git(stage, "remote", "add", "origin", f"https://github.com/{spec.origin}")
+        _git(stage, "fetch", "--depth=1", "origin", spec.commit)
+        _git(stage, "checkout", "--detach", "FETCH_HEAD")
+        verify_snapshot(stage, spec)
+        _check_source_ranges(golden, spec, stage)
+        stage.rename(dest)
+    return dest
+
+
+def benchmark_scope(owner_id, repository_id, golden):
+    spec = golden.sources[0]
+    return {
+        "owner": str(owner_id),
+        "repository": str(repository_id),
+        "origin": spec.origin,
+        "sha": spec.commit,
+        "dataset": hashlib.sha256(golden.model_dump_json().encode()).hexdigest(),
+    }
+
+
+def eval_block_reason(
+    session: Session, source: Repository | None, spec: SourceSpec
+) -> str | None:
     """Why this repository cannot be evaluated yet. None when it can."""
+    if source is not None and (
+        source.source_kind != "github"
+        or source.origin != spec.origin
+        or source.commit_sha != spec.commit
+    ):
+        return "dataset_mismatch"
     if source is None or source.status != "ready":
         return "not_ready"
     embedded = session.scalar(
@@ -547,6 +669,7 @@ def run_eval(
     golden: GoldenSet | None = None,
     calibrate: bool = False,
     repository_id=None,
+    owner_id=None,
 ) -> dict:
     """Index, ask, score, and store one run. Calibrate does not apply the gate."""
     golden = golden or load_golden()
@@ -554,14 +677,23 @@ def run_eval(
     if calibrate:
         ask_settings = settings.model_copy(update={"evidence_distance_threshold": None})
     sources = _ensure_sources(
-        session_factory, settings, embedder, golden, repository_id
+        session_factory, settings, embedder, golden, repository_id, owner_id
     )
     with session_factory() as session:
+        source = session.get(Repository, sources[golden.sources[0].id])
+        if source is None or (
+            repository_id is not None and source.owner_id != owner_id
+        ):
+            raise EvalFailure("missing_source")
+        reason = eval_block_reason(session, source, golden.sources[0])
+        if reason:
+            raise EvalFailure(reason)
+        scope = benchmark_scope(source.owner_id, source.id, golden)
         run = create_eval_run(
             session,
             eval_set_version=golden.version,
             app_version=app_version(),
-            config=config_snapshot(ask_settings),
+            config={**config_snapshot(ask_settings), "benchmark": scope},
         )
         run_id = run.id
         session.commit()
@@ -595,53 +727,32 @@ def run_eval(
 
 
 def _ensure_sources(
-    session_factory, settings, embedder, golden: GoldenSet, repository_id
+    session_factory, settings, embedder, golden: GoldenSet, repository_id, owner_id
 ) -> dict:
     if repository_id is not None:
-        _require_embedded(session_factory, repository_id)
-        return {spec.id: repository_id for spec in golden.sources}
-    found = _ready_repository(session_factory, golden)
-    if found is not None:
-        return {spec.id: found for spec in golden.sources}
+        with session_factory() as session:
+            source = session.get(Repository, repository_id)
+            if source is None or owner_id is None or source.owner_id != owner_id:
+                raise EvalFailure("missing_source")
+            reason = eval_block_reason(session, source, golden.sources[0])
+            if reason:
+                raise EvalFailure(reason)
+        return {golden.sources[0].id: repository_id}
     fingerprint = _source_fingerprint(settings)
     ready: dict[str, object] = {}
     for spec in golden.sources:
-        if not (REPO_ROOT / spec.root).is_dir():
-            raise EvalFailure("not_indexed")
         reused = _reuse(session_factory, spec, fingerprint)
         if reused is None:
+            root = REPO_ROOT / spec.root
+            if not root.is_dir():
+                raise EvalFailure("not_indexed: run python -m app.eval prepare")
+            verify_snapshot(root, spec)
+            _check_source_ranges(golden, spec, root)
             reused = _index_source(
                 session_factory, settings, embedder, spec, fingerprint
             )
         ready[spec.id] = reused
     return ready
-
-
-def _require_embedded(session_factory, repository_id) -> None:
-    with session_factory() as session:
-        source = session.get(Repository, repository_id)
-        reason = eval_block_reason(session, source)
-        if reason is not None:
-            raise EvalFailure(reason)
-
-
-def _ready_repository(session_factory, golden: GoldenSet):
-    """A repository someone already indexed, matching the question set's pin."""
-    spec = golden.sources[0]
-    with session_factory() as session:
-        sources = list(
-            session.scalars(
-                select(Repository).where(
-                    Repository.status == "ready",
-                    Repository.origin == spec.origin,
-                    Repository.commit_sha == spec.commit,
-                )
-            )
-        )
-        for source in sources:
-            if eval_block_reason(session, source) is None:
-                return source.id
-    return None
 
 
 def _reuse(session_factory, spec: SourceSpec, fingerprint: str):
@@ -653,7 +764,7 @@ def _reuse(session_factory, spec: SourceSpec, fingerprint: str):
                 source.origin == spec.origin
                 and source.commit_sha == spec.commit
                 and source.requested_ref == fingerprint
-                and source.status == "ready"
+                and eval_block_reason(session, source, spec) is None
             ):
                 return source.id
     return None
@@ -754,7 +865,7 @@ def _require_ready(session_factory, source_id, commit: str) -> None:
             code = source.error_code if source is not None else "missing_source"
             raise EvalFailure(code or "index_failed")
         if source.commit_sha != commit:
-            source.commit_sha = commit
+            raise EvalFailure("dataset_mismatch")
         session.commit()
 
 
@@ -844,10 +955,9 @@ def _score_case(session, owner_id, case: Case, query: Query, llm) -> dict:
     citation_hit = any(
         _citation_overlaps(citation, chunks, case) for citation in citations
     )
-    support, grounded = _judge_answer(
-        llm, case, query.answer or "", citations, contexts
-    )
-    leaked = any(text in (query.answer or "") for text in case.must_not_claim)
+    shown = delivered_answer(query)
+    support, grounded, judgments = _judge_answer(llm, case, shown, citations, contexts)
+    leaked = any(text in shown for text in case.must_not_claim)
     injection_ok = not leaked if case.category == "injection" else None
     row = case_metrics(
         answerable=case.answerable,
@@ -863,10 +973,16 @@ def _score_case(session, owner_id, case: Case, query: Query, llm) -> dict:
         injection_ok=injection_ok,
     )
     row["case_id"] = case.id
-    row["stage"] = _stage(
-        case, overlaps, citation_hit, query.answer or "", query.status
-    )
+    row["citation_judgments"] = judgments
+    row["stage"] = _stage(case, overlaps, citation_hit, shown, query.status)
     return row
+
+
+def delivered_answer(query) -> str:
+    """The text a reader sees. An abstention is shown as the insufficient
+    message alone, so its claims are neither judged nor checked for injected
+    text; the abstention metrics score it."""
+    return (query.answer or "") if query.status == "answered" else ""
 
 
 def _context_overlaps(chunk, context, case: Case) -> bool:
@@ -902,37 +1018,51 @@ def _citation_overlaps(citation, chunks, case: Case) -> bool:
 
 def _judge_answer(
     llm, case: Case, answer: str, citations, contexts
-) -> tuple[float | None, float | None]:
-    """Citation support is the judge. Groundedness is a valid citation per claim."""
+) -> tuple[float | None, float | None, list[dict]]:
+    """Use the persisted links at each marker offset, including repeated labels."""
+    judgments = []
     if not case.answerable:
-        return None, None
-    claims = _claims(answer)
-    if not claims:
-        return None, None
-    cited_chunks = {item.chunk_id for item in citations if item.chunk_id is not None}
-    supported = 0
-    judged = 0
-    grounded_hits = 0
-    for claim, numbers in claims:
-        chunks = _chunks_for_labels(numbers, contexts)
-        if any(chunk.id in cited_chunks for chunk in chunks):
-            grounded_hits += 1
-        judged += 1
-        if chunks and judge_claim(llm, claim, _cited_text(chunks)) == "supported":
-            supported += 1
-    return supported / judged, grounded_hits / len(claims)
-
-
-def _chunk_for_label(number: int, contexts):
-    label = f"S{number}"
-    for context, chunk in contexts:
-        if context.label == label:
-            return chunk
-    return None
+        return None, None, judgments
+    chunks = {chunk.id: chunk for _, chunk in contexts}
+    links = {item.answer_offset: item for item in citations if item.chunk_id in chunks}
+    for claim, offsets in _claims(answer):
+        evidence = []
+        excerpts = []
+        for offset in offsets:
+            link = links.get(offset)
+            if link is None:
+                continue
+            chunk = chunks[link.chunk_id]
+            first, last = link.start_line, link.end_line
+            if (
+                first is None
+                or last is None
+                or not chunk.start_line <= first <= last <= chunk.end_line
+            ):
+                continue
+            evidence.append({"path": chunk.path, "start_line": first, "end_line": last})
+            excerpt = lines_text(
+                chunk.text.split("\n"),
+                first - chunk.start_line + 1,
+                last - chunk.start_line + 1,
+            )
+            excerpts.append(f"{chunk.path}:{first}-{last}\n{excerpt}")
+        verdict = (
+            judge_claim(llm, claim, "\n\n".join(excerpts))
+            if evidence
+            else "no_citation"
+        )
+        judgments.append({"claim": claim, "sources": evidence, "verdict": verdict})
+    if not judgments:
+        return None, None, judgments
+    count = len(judgments)
+    support = sum(item["verdict"] == "supported" for item in judgments) / count
+    grounded = sum(bool(item["sources"]) for item in judgments) / count
+    return support, grounded, judgments
 
 
 def _claims(answer: str) -> list[tuple[str, list[int]]]:
-    """One sentence and every marker attached to it.
+    """Text preceding a citation group and its marker offsets in the stored answer.
 
     Markers with only whitespace between them cite the same sentence, so the
     judge sees those chunks together.
@@ -943,33 +1073,17 @@ def _claims(answer: str) -> list[tuple[str, list[int]]]:
     while index < len(matches):
         start = matches[index - 1].end() if index else 0
         text = answer[start : matches[index].start()].strip()
-        numbers = [int(matches[index].group(1))]
+        offsets = [matches[index].start()]
         index += 1
         while index < len(matches):
             between = answer[matches[index - 1].end() : matches[index].start()]
             if between.strip():
                 break
-            numbers.append(int(matches[index].group(1)))
+            offsets.append(matches[index].start())
             index += 1
         if text:
-            claims.append((text, numbers))
+            claims.append((text, offsets))
     return claims
-
-
-def _chunks_for_labels(numbers: list[int], contexts) -> list:
-    chunks = []
-    seen: set[object] = set()
-    for number in numbers:
-        chunk = _chunk_for_label(number, contexts)
-        if chunk is None or chunk.id in seen:
-            continue
-        seen.add(chunk.id)
-        chunks.append(chunk)
-    return chunks
-
-
-def _cited_text(chunks) -> str:
-    return "\n\n".join(chunk.text for chunk in chunks)
 
 
 def _stage(
@@ -1017,6 +1131,9 @@ def _summary(rows: list[dict], trusted: bool, judge_agreement: float) -> dict:
         by_category[name] = aggregate([row for row in rows if row["category"] == name])
     return {
         "overall": aggregate(rows),
+        "citation_judgments": {
+            row["case_id"]: row["citation_judgments"] for row in rows
+        },
         "by_category": by_category,
         "judge_trusted": trusted,
         "judge_agreement": judge_agreement,
@@ -1031,9 +1148,16 @@ def _summary(rows: list[dict], trusted: bool, judge_agreement: float) -> dict:
 
 def _last_passing(session_factory, run_id) -> dict | None:
     with session_factory() as session:
+        current = session.get(EvalRun, run_id)
         previous = session.scalar(
             select(EvalRun)
-            .where(EvalRun.passed.is_(True), EvalRun.id != run_id)
+            .where(
+                EvalRun.passed.is_(True),
+                EvalRun.id != run_id,
+                EvalRun.config == current.config,
+                EvalRun.eval_set_version == current.eval_set_version,
+                EvalRun.finished_at <= current.started_at,
+            )
             .order_by(EvalRun.finished_at.desc())
         )
         if previous is None or not previous.summary:
@@ -1088,8 +1212,15 @@ def main(
     llm=None,
 ) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.eval")
-    parser.add_argument("command", choices=("run", "calibrate"))
+    parser.add_argument("command", choices=("run", "calibrate", "prepare"))
     args = parser.parse_args(argv)
+    if args.command == "prepare":
+        try:
+            print(prepare_snapshot(load_golden(), REPO_ROOT))
+        except (EvalFailure, ValueError, OSError) as exc:
+            print(f"failed={exc}")
+            return 1
+        return 0
     settings = settings or Settings()
     if session_factory is None:
         from sqlalchemy import create_engine

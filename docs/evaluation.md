@@ -130,7 +130,7 @@ The gate runs whenever any of these change: the prompt version, the answer or em
 
 ## Viewing a run
 
-`python -m app.eval_board` opens a page on port 7860. The page shows the latest stored run. The Refresh button runs the whole golden set again and then shows that new run. Each release metric is green when it meets the line above, yellow when it is close, and red when it misses. Below that, each question category is colored the same way for the check that applies to it: recall for locate, explain, structure, and docs; abstention recall for unanswerable; injection resistance for injection.
+The site's **Evaluation** tab shows the latest stored run for the selected Sherlock source, and **Run evaluation** runs the whole golden set again. Each release metric is green when it meets the line above, yellow when it is close, and red when it misses. Below that, each question category is colored the same way for the check that applies to it: recall for locate, explain, structure, and docs; abstention recall for unanswerable; injection resistance for injection.
 
 | Metric | Green | Yellow | Red |
 | --- | --- | --- | --- |

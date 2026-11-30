@@ -129,6 +129,40 @@ def _ask(db, source, question, target=None, **settings):
     )
 
 
+def test_mid_call_hit_includes_loop_for_the_requested_collection(db):
+    source = _source(db)
+    start = "for item in pending_orders:\n    process(\n        item,\n    )"
+    header = _chunk(db, source, "queue.py", start, end_line=4)
+    tail = _chunk(
+        db,
+        source,
+        "queue.py",
+        "        item,\n    )\nflush()",
+        ordinal=2,
+        start_line=3,
+        end_line=5,
+        embedding=QUESTION_VECTOR,
+    )
+    db.get(File, tail.file_id).text = start + "\nflush()"
+
+    def first_span(question):
+        # Only the vector hit should rank, so the loop context alone decides.
+        # Matching any word would let "orders" find the header by full text.
+        return _ask(
+            db,
+            source,
+            question,
+            retrieval_top_k=1,
+            retrieval_max_spans=1,
+            retrieval_fts_match="all",
+        ).spans[0]
+
+    assert first_span("Where are orders processed?").chunk_id == header.id
+    assert first_span("Where does the flush happen?").chunk_id == tail.id
+    db.get(File, tail.file_id).text = "broken("
+    assert first_span("Where are orders processed?").chunk_id == tail.id
+
+
 def test_full_text_finds_a_call_site(db) -> None:
     source = _source(db)
     definition = _chunk(

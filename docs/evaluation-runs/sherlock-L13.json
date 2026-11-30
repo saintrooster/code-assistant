@@ -1,0 +1,55 @@
+{
+  "case_id": "L13",
+  "question": "Where is handling of several usernames in one run implemented?",
+  "source_sha": "e40a45ec2a074b90703b3b4b842c8a3adbd6ada3",
+  "query_id": "d7b2d084-4a45-4d7b-9bd4-4cae3bb51950",
+  "baseline_query_id": "a8d648ff-998c-4e5f-96e5-c7bc9ec81a1f",
+  "answer": "Handling several usernames in one run is implemented in `main` in `sherlock_project/sherlock.py`: it iterates over the supplied usernames, expands any `{?}` patterns, then runs Sherlock for each resulting username. [S11:807-823] The CLI accepts one or more usernames. [S3:68-70]",
+  "citations": [
+    {
+      "ordinal": 1,
+      "kind": "span",
+      "path": "sherlock_project/sherlock.py",
+      "symbol_name": "main",
+      "section_title": null,
+      "start_line": 807,
+      "end_line": 823,
+      "permalink": "https://github.com/sherlock-project/sherlock/blob/e40a45ec2a074b90703b3b4b842c8a3adbd6ada3/sherlock_project/sherlock.py#L807-L823"
+    },
+    {
+      "ordinal": 2,
+      "kind": "span",
+      "path": "docs/README.md",
+      "symbol_name": null,
+      "section_title": "General usage",
+      "start_line": 68,
+      "end_line": 70,
+      "permalink": "https://github.com/sherlock-project/sherlock/blob/e40a45ec2a074b90703b3b4b842c8a3adbd6ada3/docs/README.md#L68-L70"
+    }
+  ],
+  "citation_judgments": [
+    {
+      "claim": "Handling several usernames in one run is implemented in `main` in `sherlock_project/sherlock.py`: it iterates over the supplied usernames, expands any `{?}` patterns, then runs Sherlock for each resulting username.",
+      "sources": [
+        {
+          "path": "sherlock_project/sherlock.py",
+          "start_line": 807,
+          "end_line": 823
+        }
+      ],
+      "verdict": "supported"
+    },
+    {
+      "claim": "The CLI accepts one or more usernames.",
+      "sources": [
+        {
+          "path": "docs/README.md",
+          "start_line": 68,
+          "end_line": 70
+        }
+      ],
+      "verdict": "supported"
+    }
+  ],
+  "citation_support": 1.0
+}

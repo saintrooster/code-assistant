@@ -1,5 +1,3 @@
-# Local PostgreSQL 16 with pgvector. User, password, and database are for
-# development only. Tests create pr1_test and pr1_migrate on this server.
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -7,47 +5,52 @@ services:
       POSTGRES_USER: pr1
       POSTGRES_PASSWORD: pr1
       POSTGRES_DB: pr1
-    # 5433 on the host: a local PostgreSQL install already uses 5432.
     ports:
       - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U pr1 -d pr1"]
       interval: 2s
       timeout: 5s
       retries: 30
 
-  # The browser opens this. Inside the container the database host is
-  # "postgres", not localhost.
-  site:
+  migrate:
     build: .
-    command:
-      - python
-      - docker/start.py
-      - streamlit
-      - run
-      - streamlit_app.py
-      - --server.address=0.0.0.0
-      - --server.port=8501
-    env_file:
-      - path: .env
-        required: false
+    command: ["python", "-m", "alembic", "upgrade", "head"]
     environment:
       DATABASE_URL: postgresql+psycopg://pr1:pr1@postgres:5432/pr1
-      APP_BASE_URL: http://localhost:8501
-    ports:
-      - "8501:8501"
     depends_on:
       postgres:
         condition: service_healthy
 
+  site:
+    build: .
+    command: ["streamlit", "run", "streamlit_app.py", "--server.address=0.0.0.0", "--server.port=8501"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://pr1:pr1@postgres:5432/pr1
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8501}
+    ports:
+      - "8501:8501"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
   worker:
     build: .
-    command: ["python", "docker/start.py", "python", "-m", "app.prepare"]
+    command: ["python", "-m", "app.prepare"]
     env_file:
       - path: .env
         required: false
     environment:
       DATABASE_URL: postgresql+psycopg://pr1:pr1@postgres:5432/pr1
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:
+    name: ${PR1_DATA_VOLUME:-${COMPOSE_PROJECT_NAME}_pgdata}

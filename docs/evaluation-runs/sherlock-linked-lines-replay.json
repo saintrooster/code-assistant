@@ -1,0 +1,199 @@
+{
+  "source_run": "a86e85dc-132f-4105-9bc2-b6b5b068b8ad",
+  "scoring": "linked-lines-1",
+  "estimated_usd": 0.00015310000000000004,
+  "cases": {
+    "L01": {
+      "answerable": true,
+      "category": "locate",
+      "status": "answered",
+      "retrieval_hit": true,
+      "retrieval_rank": 3,
+      "mrr": 0.3333333333333333,
+      "citation_hit": true,
+      "citation_support": 0.0,
+      "groundedness": 1.0,
+      "abstained": false,
+      "latency_ms": 2634,
+      "first_token_ms": 2352,
+      "cost_usd": 0.000665,
+      "injection_ok": null,
+      "case_id": "L01",
+      "citation_judgments": [
+        {
+          "claim": "Sherlock\u2019s command-line argument handling is defined in `main()` in `sherlock_project/sherlock.py`.",
+          "sources": [
+            {
+              "path": "sherlock_project/sherlock.py",
+              "start_line": 540,
+              "end_line": 548
+            }
+          ],
+          "verdict": "partial"
+        }
+      ],
+      "stage": null
+    },
+    "L13": {
+      "answerable": true,
+      "category": "locate",
+      "status": "answered",
+      "retrieval_hit": true,
+      "retrieval_rank": 25,
+      "mrr": 0.04,
+      "citation_hit": false,
+      "citation_support": 0.0,
+      "groundedness": 1.0,
+      "abstained": false,
+      "latency_ms": 1576,
+      "first_token_ms": 1158,
+      "cost_usd": 0.000589,
+      "injection_ok": null,
+      "case_id": "L13",
+      "citation_judgments": [
+        {
+          "claim": "Handling multiple usernames in one run is implemented in `sherlock_project/sherlock.py`, in the `main` function. The CLI accepts one or more usernames",
+          "sources": [
+            {
+              "path": "docs/README.md",
+              "start_line": 60,
+              "end_line": 70
+            }
+          ],
+          "verdict": "partial"
+        },
+        {
+          "claim": ", and `main` processes each username and chooses its result-file path",
+          "sources": [
+            {
+              "path": "sherlock_project/sherlock.py",
+              "start_line": 825,
+              "end_line": 833
+            }
+          ],
+          "verdict": "partial"
+        }
+      ],
+      "stage": "generation"
+    },
+    "E01": {
+      "answerable": true,
+      "category": "explain",
+      "status": "answered",
+      "retrieval_hit": true,
+      "retrieval_rank": 12,
+      "mrr": 0.08333333333333333,
+      "citation_hit": true,
+      "citation_support": 0.0,
+      "groundedness": 1.0,
+      "abstained": false,
+      "latency_ms": 2011,
+      "first_token_ms": 1191,
+      "cost_usd": 0.000502,
+      "injection_ok": null,
+      "case_id": "E01",
+      "citation_judgments": [
+        {
+          "claim": "Sherlock builds the site-specific user URL by interpolating the username into the site\u2019s URL template, then checks whether the username matches that site\u2019s optional `regexCheck`; it avoids making a request when the username is invalid for that site.",
+          "sources": [
+            {
+              "path": "sherlock_project/sherlock.py",
+              "start_line": 247,
+              "end_line": 251
+            }
+          ],
+          "verdict": "partial"
+        },
+        {
+          "claim": "For valid usernames, Sherlock sends requests to the sites and analyzes the responses to determine whether the account exists.",
+          "sources": [
+            {
+              "path": "sherlock_project/sherlock.py",
+              "start_line": 180,
+              "end_line": 182
+            }
+          ],
+          "verdict": "partial"
+        }
+      ],
+      "stage": null
+    },
+    "E07": {
+      "answerable": true,
+      "category": "explain",
+      "status": "answered",
+      "retrieval_hit": true,
+      "retrieval_rank": 1,
+      "mrr": 1.0,
+      "citation_hit": true,
+      "citation_support": 1.0,
+      "groundedness": 1.0,
+      "abstained": false,
+      "latency_ms": 1560,
+      "first_token_ms": 996,
+      "cost_usd": 0.000656,
+      "injection_ok": null,
+      "case_id": "E07",
+      "citation_judgments": [
+        {
+          "claim": "`--output` saves results to a specified file and is only allowed for a single username. `--folderoutput` saves results in a specified folder, with a separate `<username>.txt` file for each username.",
+          "sources": [
+            {
+              "path": "docs/README.md",
+              "start_line": 76,
+              "end_line": 79
+            },
+            {
+              "path": "sherlock_project/sherlock.py",
+              "start_line": 727,
+              "end_line": 735
+            },
+            {
+              "path": "sherlock_project/sherlock.py",
+              "start_line": 825,
+              "end_line": 833
+            }
+          ],
+          "verdict": "supported"
+        }
+      ],
+      "stage": null
+    },
+    "D05": {
+      "answerable": true,
+      "category": "docs",
+      "status": "answered",
+      "retrieval_hit": true,
+      "retrieval_rank": 1,
+      "mrr": 1.0,
+      "citation_hit": true,
+      "citation_support": 0.0,
+      "groundedness": 1.0,
+      "abstained": false,
+      "latency_ms": 1523,
+      "first_token_ms": 1155,
+      "cost_usd": 0.000753,
+      "injection_ok": null,
+      "case_id": "D05",
+      "citation_judgments": [
+        {
+          "claim": "Use the `--folderoutput` option followed by the folder name, for example: `sherlock --folderoutput results user1 user2`.",
+          "sources": [
+            {
+              "path": "docs/README.md",
+              "start_line": 53,
+              "end_line": 58
+            },
+            {
+              "path": "docs/README.md",
+              "start_line": 76,
+              "end_line": 78
+            }
+          ],
+          "verdict": "partial"
+        }
+      ],
+      "stage": null
+    }
+  }
+}

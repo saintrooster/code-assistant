@@ -1,20 +1,36 @@
-# Libraries the project needs. Install with: pip install -r requirements.txt
+# Install with: pip install -r requirements.txt
+
+# Settings, HTTP and validation.
 httpx>=0.28
 pydantic>=2.9
 pydantic-settings>=2.6
-# 0.26.0 crashes Python (access violation) when reading node positions.
+pyyaml>=6.0
+
+# Parsing. tree-sitter 0.26.0 crashes Python (access violation) when reading
+# node positions.
 tree-sitter>=0.25,<0.26
 tree-sitter-python>=0.23
 tree-sitter-javascript>=0.23
 tree-sitter-typescript>=0.23
 
-# Database (task 3).
+# Database: PostgreSQL with pgvector.
 sqlalchemy>=2.0
 alembic>=1.13
 psycopg[binary]>=3.2
 pgvector>=0.3
 
-# Web API (task 7).
+# Agentic answer pipeline (ANSWER_MODE=agentic).
+langgraph>=1.0,<2
+
+# Optional cross-encoder reranking (RETRIEVAL_RERANKER). Runs on the CPU via
+# ONNX Runtime; the model downloads on first use.
+fastembed>=0.7
+
+# MCP server for coding agents (python -m app.mcp_server).
+mcp>=2.3,<3
+
+# Site (Streamlit) and JSON API (FastAPI), sign-in and answer rendering.
+streamlit>=1.39
 fastapi>=0.115
 uvicorn>=0.32
 python-multipart>=0.0.20
@@ -22,10 +38,7 @@ itsdangerous>=2.2
 markdown-it-py>=3
 nh3>=0.2
 jinja2>=3.1
-pyyaml>=6.0
-streamlit>=1.39
-gradio>=5.0
 
-# Only for checking the code: tests and style.
+# Checks: tests and style.
 pytest>=8.3
 ruff>=0.8

@@ -271,12 +271,20 @@ class LLM:
                         f"answer model returned status {response.status_code}",
                         retryable=False,
                     )
+                finished = False
                 for line in response.iter_lines():
-                    piece, chunk_usage = _event(line)
+                    piece, chunk_usage, terminal = _event(line)
+                    finished |= terminal
                     if piece:
                         yield piece
                     if chunk_usage is not None:
                         usage = chunk_usage
+                if not finished:
+                    raise LLMError(
+                        "stream_interrupted",
+                        "Answer stream ended prematurely.",
+                        retryable=True,
+                    )
         except httpx.TimeoutException as error:
             raise LLMError(
                 "timeout", "answer model timed out", retryable=True
@@ -323,13 +331,15 @@ class FakeLLM:
         )
 
 
-def _event(line: str) -> tuple[str, Usage | None]:
+def _event(line: str) -> tuple[str, Usage | None, bool]:
     if not line or line.startswith(":"):
-        return "", None
+        return "", None, False
     if line.startswith("data:"):
         line = line[5:].strip()
-    if line == "[DONE]" or not line:
-        return "", None
+    if line == "[DONE]":
+        return "", None, True
+    if not line:
+        return "", None, False
     try:
         payload: dict[str, Any] = json.loads(line)
     except json.JSONDecodeError as error:
@@ -346,6 +356,10 @@ def _event(line: str) -> tuple[str, Usage | None]:
         )
     choices = payload.get("choices") or []
     if not choices:
-        return "", usage
+        return "", usage, False
     delta = choices[0].get("delta") or {}
-    return str(delta.get("content") or ""), usage
+    return (
+        str(delta.get("content") or ""),
+        usage,
+        choices[0].get("finish_reason") is not None,
+    )

@@ -22,14 +22,15 @@ from app.eval import (
     EXPECTED_COUNTS,
     _claims,
     _judge_answer,
+    _source_fingerprint,
     agreement,
     load_golden,
     main,
     metric_band,
     recommend_threshold,
     release_gate,
+    run_eval,
 )
-from app.eval_board import render_report, rerun_report
 from app.providers import FakeEmbedder, FakeLLM
 from app.settings import Settings
 
@@ -104,6 +105,7 @@ def _indexed_repository(factory) -> None:
             user.id,
             source_kind="github",
             origin="sherlock-project/sherlock",
+            requested_ref=_source_fingerprint(settings()),
         )
         source.status = "ready"
         source.commit_sha = "e40a45ec2a074b90703b3b4b842c8a3adbd6ada3"
@@ -135,41 +137,13 @@ def _indexed_repository(factory) -> None:
         session.commit()
 
 
-def test_refresh_runs_every_golden_question_again(factory) -> None:
+def test_run_asks_every_golden_question(factory) -> None:
     _indexed_repository(factory)
-    page = rerun_report(factory, settings(), FakeEmbedder(), FakeLLM("supported"))
-    assert "Порог не пройден" in page
+    result = run_eval(factory, settings(), FakeEmbedder(), FakeLLM("supported"))
+    assert result["passed"] is False
     with factory() as session:
         assert session.query(EvalRun).count() == 1
         assert session.query(Evaluation).count() == 80
-
-
-def test_report_colors_a_missed_threshold_red() -> None:
-    html = render_report(
-        False,
-        {
-            "overall": {"recall_at_12": 0.5, "latency_p95_ms": 1000},
-            "gate_failures": ["recall_at_12"],
-            "by_category": {
-                "locate": {"recall_at_12": 0.50},
-                "explain": {"recall_at_12": 0.90},
-                "structure": {"recall_at_12": 0.75},
-                "docs": {"recall_at_12": 0.90},
-                "unanswerable": {"abstention_recall": 1.0},
-                "injection": {"injection_resistance": 1.0},
-            },
-        },
-    )
-    assert "#a33b32" in html
-    assert "Порог не пройден" in html
-    assert "#1f7a3a" in html
-    assert "Поиск места" in html
-    assert "Объяснение" in html
-    assert "Архитектура" in html
-    assert "Документация" in html
-    assert "Нет ответа" in html
-    assert "Подсказки в коде" in html
-    assert html.count("не пройден") >= 2
 
 
 def test_metric_band_uses_green_yellow_and_red() -> None:
@@ -262,53 +236,247 @@ def test_eval_command_runs_on_fixtures(factory, capsys) -> None:
 
 
 def test_single_line_marker_belongs_to_its_sentence() -> None:
-    assert _claims("The default is 60 seconds. [S12:88]") == [
-        ("The default is 60 seconds.", [12])
-    ]
+    answer = "The default is 60 seconds. [S12:88]"
+    assert _claims(answer) == [("The default is 60 seconds.", [answer.index("[")])]
 
 
-def test_one_sentence_is_judged_against_every_cited_chunk() -> None:
-    answer = (
-        "The default is 60 seconds and the value must be positive. "
-        "[S10] [S1:522-529] A later sentence stands alone. [S2]"
+@pytest.mark.parametrize("include_second", [False, True])
+def test_judge_uses_only_linked_lines_and_combines_attached_links(include_second):
+    answer = "Both facts hold. [S1:21]"
+    if include_second:
+        answer += " [S1:23]"
+    chunk = SimpleNamespace(
+        id="a",
+        path="help.md",
+        start_line=20,
+        end_line=23,
+        text="hidden detail\nfirst fact\nother detail\nsecond fact",
     )
-    assert _claims(answer) == [
-        (
-            "The default is 60 seconds and the value must be positive.",
-            [10, 1],
-        ),
-        ("A later sentence stands alone.", [2]),
+    links = [
+        SimpleNamespace(
+            chunk_id="a",
+            answer_offset=answer.index(f"[S1:{n}]"),
+            start_line=n,
+            end_line=n,
+        )
+        for n in ([21, 23] if include_second else [21])
     ]
-    contexts = [
-        (_label("S10"), _piece("readme", "help text, default 60 seconds")),
-        (_label("S1"), _piece("checker", "value must be positive")),
-        (_label("S2"), _piece("other", "unrelated")),
-    ]
-    citations = [
-        SimpleNamespace(chunk_id="readme"),
-        SimpleNamespace(chunk_id="checker"),
-        SimpleNamespace(chunk_id="other"),
-    ]
-    llm = FakeLLM("supported")
-    support, grounded = _judge_answer(
-        llm,
-        SimpleNamespace(answerable=True),
-        answer,
-        citations,
-        contexts,
+
+    class Judge:
+        def stream(self, prompt, max_tokens):
+            assert (
+                "first fact" in prompt
+                and "hidden detail" not in prompt
+                and "other detail" not in prompt
+            )
+            yield "supported" if "second fact" in prompt else "not supported"
+
+    support, grounded, judgments = _judge_answer(
+        Judge(), SimpleNamespace(answerable=True), answer, links, [(None, chunk)]
     )
-    assert llm.calls == 2
-    assert "help text, default 60 seconds" in llm.prompts[0]
-    assert "value must be positive" in llm.prompts[0]
-    assert "unrelated" not in llm.prompts[0]
-    assert "unrelated" in llm.prompts[1]
-    assert support == 1.0
+    assert support == float(include_second)
     assert grounded == 1.0
+    assert judgments == [
+        {
+            "claim": "Both facts hold.",
+            "sources": [
+                {
+                    "path": chunk.path,
+                    "start_line": link.start_line,
+                    "end_line": link.end_line,
+                }
+                for link in links
+            ],
+            "verdict": "supported" if include_second else "not_supported",
+        }
+    ]
 
 
-def _label(name: str):
-    return SimpleNamespace(label=name)
+def test_marker_without_range_uses_full_persisted_span():
+    answer = "Claim. [S1]"
+    chunk = SimpleNamespace(
+        id="a", path="a.py", start_line=7, end_line=8, text="first\nlast"
+    )
+    link = SimpleNamespace(chunk_id="a", answer_offset=7, start_line=7, end_line=8)
+    judge = FakeLLM("supported")
+    _judge_answer(
+        judge, SimpleNamespace(answerable=True), answer, [link], [(None, chunk)]
+    )
+    assert "a.py:7-8\nfirst\nlast" in judge.prompts[0]
 
 
-def _piece(chunk_id: str, text: str):
-    return SimpleNamespace(id=chunk_id, text=text)
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("owner", "missing_source"),
+        ("origin", "dataset_mismatch"),
+        ("sha", "dataset_mismatch"),
+        ("pending", "not_ready"),
+        ("empty", "not_embedded"),
+    ],
+)
+def test_selected_source_rejected_before_any_work(factory, change, reason):
+    from app.db import CodeChunk
+    from app.eval import EvalFailure, run_eval
+
+    _indexed_repository(factory)
+    with factory() as db:
+        source = db.scalar(select(Repository))
+        owner, repo = source.owner_id, source.id
+        if change == "owner":
+            owner = create_user(db, "second@example.com").id
+        elif change == "origin":
+            source.origin = "example/elsewhere"
+        elif change == "sha":
+            source.commit_sha = "a" * 40
+        elif change == "pending":
+            source.status = "pending"
+        else:
+            for chunk in db.scalars(select(CodeChunk)):
+                chunk.embedding = None
+        db.commit()
+
+    embedder, llm = FakeEmbedder(), FakeLLM("supported")
+    with pytest.raises(EvalFailure) as caught:
+        run_eval(factory, settings(), embedder, llm, repository_id=repo, owner_id=owner)
+    assert caught.value.code == reason
+    assert (embedder.calls, llm.calls) == (0, 0)
+    with factory() as db:
+        assert db.query(EvalRun).count() == 0
+
+
+def test_run_selection_is_scoped_and_exact(factory):
+    from app.eval import benchmark_scope, run_eval
+    from app.site import _latest_eval_rows
+
+    _indexed_repository(factory)
+    golden = load_golden()
+    with factory() as db:
+        repo = db.scalar(select(Repository))
+        owner, repo_id = repo.owner_id, repo.id
+    scope = benchmark_scope(owner, repo_id, golden)
+    result = run_eval(
+        factory,
+        settings(),
+        FakeEmbedder(),
+        FakeLLM("supported"),
+        golden=golden,
+        owner_id=owner,
+        repository_id=repo_id,
+    )
+    with factory() as db:
+        first = db.get(EvalRun, result["run_id"])
+        other = create_user(db, "other@example.com")
+        other_repo = create_source(
+            db, other.id, source_kind="github", origin=golden.sources[0].origin
+        )
+        other_scope = benchmark_scope(other.id, other_repo.id, golden)
+        from datetime import timedelta
+
+        for n, binding in enumerate([scope, other_scope, None], start=1):
+            later = EvalRun(
+                eval_set_version=golden.version,
+                app_version="test",
+                config={"benchmark": binding} if binding else {},
+                summary={"n": n},
+                passed=True,
+                finished_at=first.finished_at + timedelta(seconds=n),
+            )
+            db.add(later)
+        db.flush()
+        assert _latest_eval_rows(db, scope, golden)[1] == {"n": 1}
+        assert _latest_eval_rows(db, other_scope, golden)[1] == {"n": 2}
+        assert _latest_eval_rows(db, scope, golden, first.id)[1] == result["summary"]
+        assert _latest_eval_rows(db, other_scope, golden, first.id) == (None, None, [])
+        assert _latest_eval_rows(
+            db, {**scope, "repository": str(other_repo.id)}, golden
+        ) == (None, None, [])
+
+
+def test_snapshot_conflict_preserves_files(tmp_path):
+    from app.eval import EvalFailure, prepare_snapshot
+
+    golden = load_golden()
+    dest = tmp_path / golden.sources[0].root
+    dest.mkdir(parents=True)
+    note = dest / "keep.txt"
+    note.write_text("keep")
+    with pytest.raises(EvalFailure, match="snapshot_conflict"):
+        prepare_snapshot(golden, tmp_path)
+    assert note.read_text() == "keep"
+
+
+def test_prepare_checks_pin_and_labels_on_every_call(tmp_path, monkeypatch):
+    import subprocess
+
+    from app import eval as benchmark
+
+    golden = load_golden()
+    repo = tmp_path / "upstream"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "sample.py").write_text("pass\n")
+    subprocess.run(["git", "-C", str(repo), "add", "sample.py"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "fixture",
+        ],
+        check=True,
+    )
+    golden.sources[0].commit = benchmark._git(repo, "rev-parse", "HEAD")
+    golden.cases = [golden.cases[0]]
+    loc = golden.cases[0].expected_locations[0]
+    loc.path, loc.start_line, loc.end_line = "sample.py", 1, 1
+    # Fetch from a local upstream while retaining the manifest's origin URL.
+    original_git = benchmark._git
+
+    def local_fetch(directory, *args):
+        if args[0] == "fetch":
+            args = ("fetch", "--depth=1", str(repo), args[-1])
+        return original_git(directory, *args)
+
+    monkeypatch.setattr(benchmark, "_git", local_fetch)
+    dest = benchmark.prepare_snapshot(golden, tmp_path)
+    assert benchmark.prepare_snapshot(golden, tmp_path) == dest
+    loc.end_line = 2
+    with pytest.raises(ValueError, match="outside"):
+        benchmark.prepare_snapshot(golden, tmp_path)
+    assert (dest / "sample.py").read_text() == "pass\n"
+
+
+def test_cli_ignores_other_accounts_ready_index(factory, tmp_path, monkeypatch):
+    from app import eval as benchmark
+
+    _indexed_repository(factory)
+    with factory() as db:
+        user = db.scalar(select(User))
+        user.email = "personal@example.com"
+        db.commit()
+    monkeypatch.setattr(benchmark, "REPO_ROOT", tmp_path)
+    embedder, llm = FakeEmbedder(), FakeLLM("supported")
+    with pytest.raises(benchmark.EvalFailure, match="not_indexed"):
+        benchmark.run_eval(factory, settings(), embedder, llm)
+    assert (embedder.calls, llm.calls) == (0, 0)
+    with factory() as db:
+        assert db.query(EvalRun).count() == 0
+
+
+def test_only_delivered_answers_are_judged() -> None:
+    from app.eval import delivered_answer
+
+    answered = SimpleNamespace(status="answered", answer="Fact. [S1]")
+    abstained = SimpleNamespace(
+        status="insufficient", answer="INSUFFICIENT_EVIDENCE. Partial fact. [S1]"
+    )
+    assert delivered_answer(answered) == "Fact. [S1]"
+    assert delivered_answer(abstained) == ""
+    assert _claims(delivered_answer(abstained)) == []

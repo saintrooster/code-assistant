@@ -1,7 +1,7 @@
 """Tables and the functions that read and write them."""
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from pgvector.sqlalchemy import Vector
@@ -38,7 +38,7 @@ SEARCH_VECTOR_SQL = (
 
 
 def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class Base(DeclarativeBase):
@@ -221,7 +221,7 @@ class CodeChunk(Base):
 class Query(Base):
     __tablename__ = "query"
     __table_args__ = (
-        CheckConstraint("origin IN ('user', 'eval')", name="ck_query_origin"),
+        CheckConstraint("origin IN ('user', 'eval', 'mcp')", name="ck_query_origin"),
         CheckConstraint(
             "retrieval_mode IS NULL OR retrieval_mode IN ('general', 'scoped')",
             name="ck_query_retrieval_mode",
@@ -262,6 +262,10 @@ class Query(Base):
     first_token_ms: Mapped[int | None] = mapped_column(Integer)
     latency_ms: Mapped[int | None] = mapped_column(Integer)
     error_code: Mapped[str | None] = mapped_column(String(64))
+    # NULL for the classic pipeline. "agentic" rows keep the graph's steps:
+    # tool calls, policy denials, guardrail decisions.
+    answer_mode: Mapped[str | None] = mapped_column(String(16))
+    agent_steps: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, server_default=func.now()
     )

@@ -1,7 +1,13 @@
-.venv
 .git
+.venv
+.env
+.env.*
 **/__pycache__
 **/*.pyc
-.env
 .pytest_cache
 .ruff_cache
+.cache
+.cursor
+eval/fixtures/sherlock
+docs/screenshots
+docs/evaluation-runs

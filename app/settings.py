@@ -1,5 +1,8 @@
 """All limits in one place. Any value can be overridden in the .env file."""
 
+import uuid
+from typing import Literal
+
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -61,10 +64,35 @@ class Settings(BaseSettings):
     retrieval_rrf_k: int = 60
     retrieval_max_spans: int = 12
     retrieval_max_tokens: int = 8_000
+    # Full-text leg of hybrid search: "all" needs every question word in one
+    # chunk, "any" matches any content word (app/retrieval_bench.py compares).
+    retrieval_fts_match: Literal["all", "any"] = "any"
+    # Optional cross-encoder pass over the first N fused candidates
+    # (app/rerank.py). Unset keeps plain RRF. Aliases: minilm, minilm-l12,
+    # bge, bge-m3, jina-turbo, jina-v2, or a full fastembed model name.
+    retrieval_reranker: str | None = None
+    retrieval_rerank_top_n: int = 40
     # Earlier turns of this repository's chat, sent with the next question.
     chat_history_turns: int = 8
     chat_history_tokens: int = 2_000
     evidence_distance_threshold: float | None = None
+    # After the answer, one model call checks every cited claim against its
+    # cited lines, shortens or removes the claims they do not support
+    # (app/verify.py).
+    verify_claims: bool = True
+    verify_max_tokens: int = 600
+
+    # Answer pipeline. "agentic" runs the LangGraph loop in app/agent.py:
+    # call a tool, grade the snippets, call another tool, then answer. The
+    # site can switch it per question; this is the default.
+    answer_mode: Literal["classic", "agentic"] = "classic"
+    # Tool permissions: the allowlist, and limits checked before each call.
+    agent_tools: list[str] = ["search_code", "find_symbol", "read_lines"]
+    agent_max_tool_calls: int = 4
+    agent_read_max_lines: int = 200
+    # Guardrail: model tokens the agent may spend before it must answer.
+    agent_max_tokens: int = 40_000
+    agent_grade_max_tokens: int = 400
 
     # Web API. The session secret signs the cookie. OAuth secrets are never logged.
     session_secret: SecretStr = SecretStr("dev-only-change-me")
@@ -76,6 +104,11 @@ class Settings(BaseSettings):
     questions_per_minute: int = 10
     question_max_characters: int = 2_000
     inspection_context_lines: int = 3
+
+    # MCP server (app/mcp_server.py). Repositories of this user are exposed;
+    # unset works only while the database has a single user.
+    mcp_user_id: uuid.UUID | None = None
+    mcp_max_snippet_chars: int = 4_000
 
     # Indexing worker.
     index_lease_seconds: float = 120.0

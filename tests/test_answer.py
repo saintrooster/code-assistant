@@ -64,7 +64,9 @@ def _run(db, source, question, llm, **settings):
 def test_answered_query_stores_citation_and_usage(db) -> None:
     source, chunk = _ready(db, github=True)
     llm = FakeLLM("alpha returns 1 [S1].")
-    events, _embedder = _run(db, source, "What does alpha do?", llm)
+    events, _embedder = _run(
+        db, source, "What does alpha do?", llm, verify_claims=False
+    )
     tokens = [event.text for event in events if isinstance(event, TokenEvent)]
     final = events[-1]
     assert "".join(tokens) == "alpha returns 1 [S1]."
@@ -76,7 +78,7 @@ def test_answered_query_stores_citation_and_usage(db) -> None:
     assert llm.max_output_tokens == 1500
     query = db.get(Query, final.query_id)
     assert query.status == "answered"
-    assert query.prompt_version == "1"
+    assert query.prompt_version == "3"
     assert query.llm_model == "fake-llm"
     assert query.embedding_model == "fake-embedder"
     assert query.input_tokens is not None
