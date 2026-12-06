@@ -82,3 +82,156 @@ def test_index_repos_passes_the_file_filter(monkeypatch) -> None:
     repos = [TrainingRepo(name="a", origin="o/a", commit="c" * 40, split="train")]
     assert data.index_repos(None, None, None, repos) == {"a": "source-id"}
     assert seen["a"] is data.indexable
+
+
+# Questions -------------------------------------------------------------------
+
+_BODY = "def f():\n    a = 1\n    b = 2\n    return a + b\n"
+
+
+def chunk(
+    path: str = "pkg/mod.py",
+    text: str = _BODY,
+    symbol_name: str | None = "f",
+    start: int = 1,
+    end: int = 4,
+):
+    import uuid
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        path=path,
+        text=text,
+        symbol_name=symbol_name,
+        section_title=None,
+        start_line=start,
+        end_line=end,
+    )
+
+
+def test_eligible_chunks_drop_tests_and_tiny_chunks_and_are_deterministic() -> None:
+    from app.reranker_data import eligible_chunks
+
+    chunks = [
+        chunk(path="tests/test_x.py"),
+        chunk(path="pkg/x_test.py"),
+        chunk(path="pkg/test_y.py"),
+        chunk(path="pkg/a.py", text="x = 1\n"),
+        *[chunk(path=f"pkg/m{i}.py") for i in range(10)],
+    ]
+    first = eligible_chunks(chunks, limit=5, seed=1)
+    assert len(first) == 5
+    assert first == eligible_chunks(chunks, limit=5, seed=1)
+    assert all(c.path.startswith("pkg/m") for c in first)
+
+
+def test_parse_questions_accepts_fenced_json() -> None:
+    from app.reranker_data import parse_questions
+
+    text = '```json\n["Where is X read?", "How does Y work?"]\n```'
+    assert parse_questions(text) == ["Where is X read?", "How does Y work?"]
+
+
+def test_parse_questions_rejects_junk() -> None:
+    from app.reranker_data import parse_questions
+
+    assert parse_questions("Sure! Here are some questions") == []
+    assert parse_questions('{"q": "Where is X read?"}') == []
+    assert parse_questions('[1, "ok question here?"]') == ["ok question here?"]
+    assert parse_questions(
+        '["a?", "b question here?", "B QUESTION HERE?", "c question here?", "d question?"]',
+        limit=2,
+    ) == ["b question here?", "c question here?"]
+
+
+def test_prompt_contains_inference_text_and_rules() -> None:
+    from app.rerank import rerank_text
+    from app.reranker_data import question_prompt
+
+    c = chunk(symbol_name="load_config")
+    prompt = question_prompt(c)
+    assert rerank_text(c) in prompt
+    assert "JSON array" in prompt
+    assert "at most one" in prompt
+    assert "load_config" in prompt
+
+
+def test_mentions_symbol_is_case_insensitive_and_ignores_missing_names() -> None:
+    from app.reranker_data import mentions_symbol
+
+    assert mentions_symbol(
+        "Where is Load_Config defined?", chunk(symbol_name="load_config")
+    )
+    assert not mentions_symbol(
+        "Where is config loaded?", chunk(symbol_name="load_config")
+    )
+    assert not mentions_symbol("Where is config loaded?", chunk(symbol_name=None))
+
+
+def test_generation_skips_bad_output(tmp_path) -> None:
+    from app.providers import FakeLLM
+    from app.reranker_data import generate_questions
+
+    out = tmp_path / "q.jsonl"
+    assert generate_questions(FakeLLM("not json"), "r", [chunk()], out) == 0
+
+
+def test_generation_resumes_after_written_chunks(tmp_path) -> None:
+    import json
+
+    from app.providers import FakeLLM
+    from app.reranker_data import generate_questions
+
+    out = tmp_path / "q.jsonl"
+    llm = FakeLLM('["Where is the config file read?", "How are defaults merged?"]')
+    chunks = [chunk(), chunk()]
+    assert generate_questions(llm, "r", chunks, out) == 4
+    assert generate_questions(llm, "r", chunks, out) == 0
+    assert llm.calls == 2
+    rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert rows[0] == {
+        "repo": "r",
+        "chunk_id": str(chunks[0].id),
+        "question": "Where is the config file read?",
+    }
+
+
+def test_generation_reports_usage(tmp_path) -> None:
+    from app.providers import FakeLLM
+    from app.reranker_data import generate_questions
+
+    seen = []
+    llm = FakeLLM('["Where is the config file read?"]')
+    generate_questions(llm, "r", [chunk()], tmp_path / "q.jsonl", on_usage=seen.append)
+    assert len(seen) == 1 and seen[0].output_tokens > 0
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "CHANGES.md",
+        "docs/changelog.rst",
+        "HISTORY.rst",
+        "NEWS.md",
+        ".pre-commit-config.yaml",
+        ".github/workflows/test.yml",
+    ],
+)
+def test_eligible_chunks_drop_release_notes_and_dotfiles(path) -> None:
+    from app.reranker_data import eligible_chunks
+
+    assert eligible_chunks([chunk(path=path)]) == []
+
+
+def test_read_questions_joins_repo_files_and_skips_blank_lines(tmp_path) -> None:
+    from app.reranker_data import read_questions
+
+    (tmp_path / "b.jsonl").write_text(
+        '{"repo": "b", "chunk_id": "2", "question": "q2"}\n'
+    )
+    (tmp_path / "a.jsonl").write_text(
+        '{"repo": "a", "chunk_id": "1", "question": "q1"}\n\n'
+    )
+    (tmp_path / "notes.txt").write_text("ignored")
+    assert [row["repo"] for row in read_questions(tmp_path)] == ["a", "b"]
