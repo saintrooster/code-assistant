@@ -13,5 +13,6 @@ Write-ups of benchmark runs on [`sherlock-project/sherlock@e40a45e`](https://git
 | 2026-11-30 | [Retrieval comparison](retrieval-comparison.md) | Full-text search matches any content word, not every word | **95.4%** | 90.2% · 91.9% (E2E runs `4f13f966`, `9b597720`) | **passed** |
 | 2026-12-05 | [Off-the-shelf rerankers](retrieval-rerankers-2026-12-05.md) | MiniLM-L12, bge-reranker-base and jina-reranker-v2 on the current hybrid search; retrieval only. Best: bge-base, MRR 0.577 at ~5.6 s | 92.3–95.4% | — | — |
 | 2026-12-06 | [Fine-tuned MiniLM-L6, attempt 1](retrieval-reranker-finetune-2026-12-06.md) | MiniLM-L6 fine-tuned on 5,472 synthetic questions from 10 other repos. Val MRR 0.698 → 0.876, but Sherlock MRR 0.560 → 0.374: synthetic questions did not match real ones. Not adopted | 89.2% | — | — |
+| 2026-12-07 | [Reranker check, misses, larger embeddings](retrieval-misses-and-embeddings-2026-12-07.md) | MiniLM rerank does not improve answers. `text-embedding-3-large` lifts Hit@12 to 98.5% and MRR to 0.603, but passes the citation gate in 1 of 5 runs (small: 3 of 3). Not adopted | 95.4% (small) · 98.5% (large) | 88.8% mean (large, 5 runs) | small: passed |
 
 The retrieval reports come from `python -m app.retrieval_bench` and do not call the answer model. The end-to-end runs come from `python -m app.eval run`.
