@@ -256,3 +256,20 @@ def test_cross_encoder_uses_local_loader_for_a_directory(tmp_path, monkeypatch) 
         app.rerank, "load_local_cross_encoder", lambda path: lambda q, d: [0.0] * len(d)
     )
     assert app.rerank.cross_encoder(str(tmp_path))("q", ["x"]) == [0.0]
+
+
+def test_relative_model_dir_resolves_from_the_repo_root(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "root"
+    (root / "models" / "tuned").mkdir(parents=True)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    monkeypatch.setattr(app.rerank, "REPO_ROOT", root)
+    loaded = []
+    monkeypatch.setattr(
+        app.rerank,
+        "load_local_cross_encoder",
+        lambda path: loaded.append(path) or (lambda q, d: [0.0] * len(d)),
+    )
+    app.rerank.cross_encoder("models/tuned")("q", ["x"])
+    assert loaded == [root / "models" / "tuned"]

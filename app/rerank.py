@@ -26,6 +26,7 @@ T = TypeVar("T")
 RERANK_MAX_CHARS = 2_000
 # Token limit of a local cross-encoder; the same limit the model is trained with.
 LOCAL_MAX_TOKENS = 512
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 RERANKER_ALIASES = {
     "minilm": "Xenova/ms-marco-MiniLM-L-6-v2",
@@ -137,11 +138,19 @@ def load_local_cross_encoder(path: Path) -> LocalCrossEncoder:
     return LocalCrossEncoder(tokenizer, session)
 
 
+def local_model_dir(name: str) -> Path | None:
+    """A model directory, relative to the working directory or the repository."""
+    path = Path(name)
+    candidates = [path] if path.is_absolute() else [path, REPO_ROOT / path]
+    return next((candidate for candidate in candidates if candidate.is_dir()), None)
+
+
 @lru_cache(maxsize=4)
 def cross_encoder(name: str) -> Scorer:
     """Load a fastembed cross-encoder, or a local ONNX directory, once per process."""
-    if Path(name).is_dir():
-        return memoized(load_local_cross_encoder(Path(name)))
+    local = local_model_dir(name)
+    if local is not None:
+        return memoized(load_local_cross_encoder(local))
     try:
         from fastembed.rerank.cross_encoder import TextCrossEncoder
     except ImportError as error:  # pragma: no cover - depends on the install
