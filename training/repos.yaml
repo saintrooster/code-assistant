@@ -1,0 +1,17 @@
+# Repositories the code reranker is fine-tuned on (app/reranker_data.py).
+# Python CLIs and small libraries of a size and style close to Sherlock.
+# Sherlock and its derivatives are test data and are rejected by the loader.
+# Pinned with `git ls-remote https://github.com/<origin> HEAD` on 2026-12-06.
+repos:
+  - {name: httpie, origin: httpie/cli, commit: 5b604c37c6c67e18e7c3e9aee6c88a8c22b98345, split: train}
+  - {name: click, origin: pallets/click, commit: 08b803cf32ceb2ae6a772c62d5da42757a897d44, split: train}
+  - {name: tqdm, origin: tqdm/tqdm, commit: 9cf5a12b1f955468a17f0ba3c59092b23e4258ac, split: train}
+  - {name: python-dotenv, origin: theskumar/python-dotenv, commit: 4fbc6ff07215367ece731006855e732d1405992c, split: train}
+  - {name: pipx, origin: pypa/pipx, commit: f05f89e353ee72b461c5d894e3bd8de43a2829b3, split: train}
+  - {name: sqlite-utils, origin: simonw/sqlite-utils, commit: ced72c7bd160fd26a3475f3fdbcf1894436acb74, split: train}
+  - {name: cookiecutter, origin: cookiecutter/cookiecutter, commit: c88fbe921c97c58b65f1883ba90a0ab53cc91b34, split: train}
+  - {name: pip-tools, origin: jazzband/pip-tools, commit: 9dcca0a8c9c9b5534b2cae23bd809b33be4f0342, split: train}
+  - {name: cleo, origin: python-poetry/cleo, commit: 30df50748e7cf52195cf2f22262b432e6320fe21, split: train}
+  - {name: rich, origin: Textualize/rich, commit: 3a109ccdffe5b2d0e30684a304fbd388e99ce57b, split: train}
+  - {name: llm, origin: simonw/llm, commit: 9badf01f54699470a9bade3d2ea97869e0b38aab, split: val}
+  - {name: twine, origin: pypa/twine, commit: ecad921d4a44091bf01d5b9ec8833d51bfdf58eb, split: val}

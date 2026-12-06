@@ -603,12 +603,17 @@ def verify_snapshot(root, spec):
         raise EvalFailure(f"snapshot_conflict: {root}")
 
 
-def prepare_snapshot(golden, project_root):
-    spec = golden.sources[0]
-    dest = project_root / spec.root
+def checkout_snapshot(
+    spec: SourceSpec,
+    dest: Path,
+    before_move: Callable[[Path], None] | None = None,
+) -> Path:
+    """Clone ``spec.origin`` at ``spec.commit`` into ``dest``, or verify it there.
+
+    ``before_move`` checks the fresh checkout before it replaces ``dest``.
+    """
     if dest.exists():
         verify_snapshot(dest, spec)
-        _check_ranges(golden, project_root)
         return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
@@ -619,9 +624,22 @@ def prepare_snapshot(golden, project_root):
         _git(stage, "fetch", "--depth=1", "origin", spec.commit)
         _git(stage, "checkout", "--detach", "FETCH_HEAD")
         verify_snapshot(stage, spec)
-        _check_source_ranges(golden, spec, stage)
+        if before_move is not None:
+            before_move(stage)
         stage.rename(dest)
     return dest
+
+
+def prepare_snapshot(golden, project_root):
+    spec = golden.sources[0]
+    dest = project_root / spec.root
+    if dest.exists():
+        verify_snapshot(dest, spec)
+        _check_ranges(golden, project_root)
+        return dest
+    return checkout_snapshot(
+        spec, dest, lambda stage: _check_source_ranges(golden, spec, stage)
+    )
 
 
 def benchmark_scope(owner_id, repository_id, golden):
@@ -778,7 +796,11 @@ def _eval_user(session: Session) -> User:
 
 
 def _drop_eval_noise(scanned):
-    kept = [file for file in scanned.files if not file.path.startswith(EVAL_INDEX_SKIP)]
+    return _keep_files(scanned, lambda file: not file.path.startswith(EVAL_INDEX_SKIP))
+
+
+def _keep_files(scanned, keep):
+    kept = [file for file in scanned.files if keep(file)]
     if not kept:
         raise EvalFailure("no_indexable_files")
     report = scanned.report.model_copy(
@@ -791,14 +813,17 @@ def _drop_eval_noise(scanned):
 
 
 def _index_source(
-    session_factory, settings, embedder, spec: SourceSpec, fingerprint: str
+    session_factory, settings, embedder, spec: SourceSpec, fingerprint: str, keep=None
 ):
+    """Index one snapshot. ``keep(file)`` may drop scanned files first."""
     root = REPO_ROOT / spec.root
     scanned = None
     if spec.kind != "documentation":
         scanned = scan_tree(root, settings, allow_code=True, commit_sha=spec.commit)
         if spec.origin == "pr1":
             scanned = _drop_eval_noise(scanned)
+        if keep is not None:
+            scanned = _keep_files(scanned, keep)
     with session_factory() as session:
         owner = _eval_user(session)
         kind = "documentation" if spec.kind == "documentation" else "github"
