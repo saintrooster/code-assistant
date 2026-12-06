@@ -9,6 +9,7 @@ from app.ask import visible_answer
 from app.settings import Settings
 from app.site import (
     can_delete,
+    reindex_label,
     compact_count,
     eval_status,
     evaluation_table,
@@ -152,3 +153,14 @@ def test_evaluation_table_uses_stored_rows() -> None:
     )
     assert "src/" in linked
     assert "https://github.com/o/r/blob/abc/src/app.py" in linked
+
+
+def test_reindex_is_offered_for_a_failed_or_outdated_source() -> None:
+    assert reindex_label("failed", outdated=False) == "Retry indexing"
+    assert reindex_label("ready", outdated=True) == "Reindex"
+    assert reindex_label("ready", outdated=False) is None
+    assert reindex_label("indexing", outdated=True) is None
+
+
+def test_an_outdated_index_is_explained_to_the_user() -> None:
+    assert "Reindex" in visible_answer("failed", None, "index_outdated")

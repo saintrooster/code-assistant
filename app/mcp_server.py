@@ -43,6 +43,7 @@ from app.ask import (
     RetrievedSpan,
     answer_question,
     github_permalink,
+    index_outdated,
     retrieve,
 )
 from app.db import CodeChunk, File, Repository, User
@@ -161,6 +162,9 @@ def build_server(
         limit = max(1, min(limit, settings.retrieval_max_spans))
         with unit() as session:
             source = _resolve(session, settings, repository)
+            outdated = index_outdated(source, settings)
+            if outdated:
+                raise ToolError(outdated)
             savepoint = session.begin_nested()
             try:
                 found = retrieve(

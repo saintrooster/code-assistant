@@ -39,6 +39,25 @@ from app.verify import Evidence
 INSUFFICIENT_MESSAGE = (
     "The indexed material does not provide sufficient support for an answer."
 )
+INDEX_OUTDATED_MESSAGE = (
+    "This repository was indexed with an older embedding model. "
+    "Reindex it before asking questions."
+)
+
+
+def index_outdated(source: Repository, settings: Settings) -> str | None:
+    """Why the source cannot be searched with the current embedding model.
+
+    Vectors from different models cannot be compared, so a source indexed
+    with another model must be indexed again. None when it can be searched.
+    """
+    indexed = source.embedding_model
+    if not indexed or indexed == settings.embedding_model:
+        return None
+    return (
+        f"This repository was indexed with {indexed}, and questions now use "
+        f"{settings.embedding_model}. Reindex it before asking questions."
+    )
 
 
 def visible_answer(status: str, text: str | None, error_code: str | None = None) -> str:
@@ -52,6 +71,8 @@ def visible_answer(status: str, text: str | None, error_code: str | None = None)
 
         if error_code in GUARDRAIL_MESSAGES:
             return GUARDRAIL_MESSAGES[error_code]
+        if error_code == "index_outdated":
+            return INDEX_OUTDATED_MESSAGE
         return "The request failed" + (f" ({error_code})." if error_code else ".")
     return "The answer is still being generated."
 
@@ -1139,6 +1160,10 @@ def answer_question(
     llm = llm or LLM(settings)
     if source.status != "ready":
         yield ErrorEvent(query_id=None, code="not_ready", message=source.status)
+        return
+    outdated = index_outdated(source, settings)
+    if outdated:
+        yield ErrorEvent(query_id=None, code="index_outdated", message=outdated)
         return
 
     started = time.perf_counter()

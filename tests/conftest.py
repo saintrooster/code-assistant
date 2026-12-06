@@ -39,3 +39,13 @@ def db(engine) -> Session:
         if transaction.is_active:
             transaction.rollback()
         connection.close()
+
+
+@pytest.fixture(autouse=True)
+def _embedding_model_of_the_fake(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Settings name the model that FakeEmbedder reports.
+
+    A source records the model that indexed it, and questions refuse a source
+    indexed with a different one, so tests keep the two names in step.
+    """
+    monkeypatch.setenv("EMBEDDING_MODEL", "fake-embedder")

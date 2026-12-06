@@ -454,3 +454,23 @@ def _events(body: str) -> list[dict]:
             events.append({"event": name, "data": json.loads(line.split(":", 1)[1])})
             name = None
     return events
+
+
+def test_a_source_indexed_with_another_model_asks_for_reindexing(api) -> None:
+    client, session, oauth, llm = api
+    headers = sign_in(client, oauth, "owner@example.com")
+    source_id = _ready_source(client, session, headers)
+    source = session.get(Repository, source_id)
+    source.embedding_model = "an-older-embedding-model"
+    session.commit()
+    response = client.post(
+        f"/sources/{source_id}/questions",
+        json={"question": "What does alpha do?"},
+        headers=headers,
+    )
+    assert response.status_code == 409
+    assert response.json()["code"] == "index_outdated"
+    assert llm.calls == 0
+    retried = client.post(f"/sources/{source_id}/retry", headers=headers)
+    assert retried.status_code == 200
+    assert retried.json()["status"] == "pending"

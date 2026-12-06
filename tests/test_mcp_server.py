@@ -172,3 +172,17 @@ def test_the_user_must_be_set_when_the_database_has_several(db) -> None:
     result = _call(_server(db), "list_repositories")
     assert result.is_error
     assert "MCP_USER_ID" in result.content[0].text
+
+
+def test_a_repository_indexed_with_another_model_asks_for_reindexing(db) -> None:
+    source = _repo(db)
+    source.embedding_model = "an-older-embedding-model"
+    db.flush()
+    server = _server(db, FakeLLM("alpha returns 1 [S1]."), **_owner(source))
+    for tool, arguments in (
+        ("search_code", {"query": "What does alpha return?"}),
+        ("ask", {"question": "What does alpha return?"}),
+    ):
+        result = _call(server, tool, **arguments)
+        assert result.is_error, tool
+        assert "Reindex" in result.content[0].text, tool

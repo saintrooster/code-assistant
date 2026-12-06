@@ -231,3 +231,28 @@ def test_later_question_includes_this_chat_and_eval_does_not(db) -> None:
         )
     )
     assert "<<<HISTORY>>>" not in alone.prompts[0]
+
+
+def test_a_source_indexed_with_another_embedding_model_is_not_searched(db) -> None:
+    source, _chunk_row = _ready(db)
+    source.embedding_model = "text-embedding-3-small"
+    llm = FakeLLM("alpha returns 1 [S1].")
+    events, embedder = _run(
+        db, source, "What does alpha do?", llm, embedding_model="text-embedding-3-large"
+    )
+    assert len(events) == 1
+    assert isinstance(events[0], ErrorEvent)
+    assert events[0].code == "index_outdated"
+    assert "text-embedding-3-small" in events[0].message
+    assert llm.calls == 0
+    assert embedder.calls == 0
+
+
+def test_a_source_indexed_with_the_same_model_is_searched(db) -> None:
+    source, _chunk_row = _ready(db)
+    source.embedding_model = "text-embedding-3-large"
+    llm = FakeLLM("alpha returns 1 [S1].")
+    events, _embedder = _run(
+        db, source, "What does alpha do?", llm, embedding_model="text-embedding-3-large"
+    )
+    assert isinstance(events[-1], FinalEvent)
