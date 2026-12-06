@@ -3,6 +3,7 @@
     python -m app.reranker_data fetch      # clone training/repos.yaml snapshots
     python -m app.reranker_data index      # index them like any other source
     python -m app.reranker_data questions  # LLM questions for sampled chunks
+    python -m app.reranker_data pairs      # hard negatives -> train/val JSONL
 
 Sherlock and the golden set are the test set: they are never used here.
 """
@@ -11,6 +12,7 @@ import argparse
 import json
 import random
 import re
+import statistics
 import threading
 import uuid
 from collections.abc import Callable, Sequence
@@ -24,7 +26,7 @@ from pydantic import BaseModel
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 
-from app.ask import extract_identifiers
+from app.ask import _lexical, _merge, _semantic, extract_identifiers
 from app.db import CodeChunk
 from app.eval import (
     REPO_ROOT,
@@ -37,6 +39,7 @@ from app.eval import (
 )
 from app.providers import LLM, Embedder, LLMError, Usage
 from app.rerank import rerank_text
+from app.retrieval_bench import CachedEmbedder
 from app.settings import Settings
 
 TRAINING_REPOS = REPO_ROOT / "training" / "repos.yaml"
@@ -358,9 +361,120 @@ def question_report(session_factory, out_dir: Path) -> str:
     )
 
 
+# Hard negatives ---------------------------------------------------------------
+
+NEGATIVES = 7
+MIN_NEGATIVES = 3
+RERANK_POOL = 40
+
+
+def candidate_pool(
+    session,
+    source_id,
+    question: str,
+    vector: list[float],
+    settings,
+    top_n: int = RERANK_POOL,
+) -> list[CodeChunk]:
+    """The chunks a reranker sees in production: hybrid RRF with any-word FTS."""
+    top_k = settings.retrieval_top_k
+    semantic = _semantic(session, source_id, vector, top_k, None, None, None)
+    lexical = _lexical(
+        session,
+        source_id,
+        question,
+        extract_identifiers(question),
+        top_k,
+        None,
+        None,
+        None,
+        "any",
+    )
+    fused = _merge(semantic, lexical, [], settings.retrieval_rrf_k)
+    return [hit.chunk for hit in fused[:top_n]]
+
+
+def same_place(a, b) -> bool:
+    """The same lines of one file, or the same text anywhere."""
+    if a.text == b.text:
+        return True
+    return (
+        a.path == b.path and a.start_line <= b.end_line and b.start_line <= a.end_line
+    )
+
+
+def pick_negatives(pool: Sequence, positive, k: int = NEGATIVES) -> list:
+    """The k best-ranked candidates that are not the positive or a copy of it."""
+    return [chunk for chunk in pool if not same_place(chunk, positive)][:k]
+
+
+def _chunks_by_id(session_factory, ids) -> dict:
+    with session_factory() as session:
+        rows = session.scalars(select(CodeChunk).where(CodeChunk.id.in_(ids))).all()
+        session.expunge_all()
+    return {row.id: row for row in rows}
+
+
+def build_rows(
+    session_factory,
+    settings,
+    embedder,
+    questions_dir: Path,
+    repos: list[TrainingRepo],
+    out_dir: Path,
+    negatives: int = NEGATIVES,
+) -> dict[str, int]:
+    """Write train.jsonl and val.jsonl, split by repository."""
+    sources = index_repos(session_factory, settings, None, repos)
+    split_of = {repo.name: repo.split for repo in repos}
+    rows = [row for row in read_questions(questions_dir) if row["repo"] in split_of]
+    chunks = _chunks_by_id(session_factory, {uuid.UUID(r["chunk_id"]) for r in rows})
+    vectors = embedder.embed([row["question"] for row in rows]).vectors if rows else []
+    out_dir.mkdir(parents=True, exist_ok=True)
+    counts = {"train": 0, "val": 0}
+    ranks: list[int | None] = []
+    with (
+        (out_dir / "train.jsonl").open("w", encoding="utf-8") as train,
+        (out_dir / "val.jsonl").open("w", encoding="utf-8") as val,
+        session_factory() as session,
+    ):
+        handles = {"train": train, "val": val}
+        for row, vector in zip(rows, vectors, strict=True):
+            positive = chunks.get(uuid.UUID(row["chunk_id"]))
+            if positive is None:
+                continue
+            pool = candidate_pool(
+                session, sources[row["repo"]], row["question"], vector, settings
+            )
+            picked = pick_negatives(pool, positive, negatives)
+            if len(picked) < MIN_NEGATIVES:
+                continue
+            rank = next(
+                (n for n, c in enumerate(pool, start=1) if c.id == positive.id), None
+            )
+            ranks.append(rank)
+            split = split_of[row["repo"]]
+            record = {
+                "repo": row["repo"],
+                "question": row["question"],
+                "positive": rerank_text(positive),
+                "negatives": [rerank_text(chunk) for chunk in picked],
+                "positive_rank": rank,
+            }
+            handles[split].write(json.dumps(record) + "\n")
+            counts[split] += 1
+    found = [rank for rank in ranks if rank is not None]
+    if ranks:
+        print(
+            f"rows {counts}; positive in the pool for {len(found) / len(ranks):.0%}, "
+            f"median rank {statistics.median(found) if found else '-'}"
+        )
+    return counts
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.reranker_data")
-    parser.add_argument("command", choices=("fetch", "index", "questions"))
+    parser.add_argument("command", choices=("fetch", "index", "questions", "pairs"))
     args = parser.parse_args(argv)
     repos = load_training_repos()
     try:
@@ -373,8 +487,13 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if args.command == "index":
                 index_repos(factory, settings, Embedder(settings), repos)
-            else:
+            elif args.command == "questions":
                 write_questions(factory, settings, repos, DATA_DIR / "questions")
+            else:
+                embedder = CachedEmbedder(settings, DATA_DIR / "embeddings")
+                build_rows(
+                    factory, settings, embedder, DATA_DIR / "questions", repos, DATA_DIR
+                )
         finally:
             engine.dispose()
     except EvalFailure as error:

@@ -235,3 +235,112 @@ def test_read_questions_joins_repo_files_and_skips_blank_lines(tmp_path) -> None
     )
     (tmp_path / "notes.txt").write_text("ignored")
     assert [row["repo"] for row in read_questions(tmp_path)] == ["a", "b"]
+
+
+# Hard negatives ---------------------------------------------------------------
+
+
+def test_same_place_overlapping_lines_or_identical_text() -> None:
+    from app.reranker_data import same_place
+
+    a = chunk(path="p.py", start=10, end=20, text="def f(): ...")
+    assert same_place(a, chunk(path="p.py", start=18, end=30))
+    assert not same_place(a, chunk(path="p.py", start=21, end=30))
+    assert not same_place(a, chunk(path="q.py", start=10, end=20))
+    assert same_place(a, chunk(path="vendor/p.py", start=1, end=5, text="def f(): ..."))
+
+
+def test_pick_negatives_skips_positive_and_its_twins_keeps_pool_order() -> None:
+    from app.reranker_data import pick_negatives
+
+    pos = chunk(path="p.py", start=10, end=20, text="positive")
+    pool = [
+        chunk(path="p.py", start=15, end=25, text="overlap"),
+        pos,
+        chunk(path="a.py", text="a"),
+        chunk(path="b.py", text="b"),
+        chunk(path="c.py", text="c"),
+    ]
+    assert [c.path for c in pick_negatives(pool, pos, k=2)] == ["a.py", "b.py"]
+
+
+class _Embedder:
+    def embed(self, texts):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(vectors=[[0.0] for _ in texts])
+
+
+def test_rows_are_split_by_repo_and_use_inference_text(tmp_path, monkeypatch) -> None:
+    import contextlib
+    import json
+
+    import app.reranker_data as data
+    from app.rerank import rerank_text
+
+    train_pos = chunk(path="t.py", text="train positive")
+    val_pos = chunk(path="v.py", text="val positive")
+    others = [chunk(path=f"o{i}.py", text=f"other {i}") for i in range(5)]
+    by_id = {c.id: c for c in [train_pos, val_pos, *others]}
+    questions = tmp_path / "questions"
+    questions.mkdir()
+    (questions / "t.jsonl").write_text(
+        json.dumps({"repo": "t", "chunk_id": str(train_pos.id), "question": "Where?"})
+        + "\n"
+    )
+    (questions / "v.jsonl").write_text(
+        json.dumps({"repo": "v", "chunk_id": str(val_pos.id), "question": "How?"})
+        + "\n"
+    )
+    repos = [
+        TrainingRepo(name="t", origin="o/t", commit="c" * 40, split="train"),
+        TrainingRepo(name="v", origin="o/v", commit="c" * 40, split="val"),
+    ]
+    monkeypatch.setattr(data, "index_repos", lambda *a: {"t": "src-t", "v": "src-v"})
+    monkeypatch.setattr(data, "_chunks_by_id", lambda factory, ids: by_id)
+    pools = {"src-t": [*others[:2], train_pos, *others[2:]], "src-v": others}
+    monkeypatch.setattr(
+        data,
+        "candidate_pool",
+        lambda session, source_id, question, vector, settings, top_n=40: pools[
+            source_id
+        ],
+    )
+    out = tmp_path / "out"
+    counts = data.build_rows(
+        contextlib.nullcontext, None, _Embedder(), questions, repos, out, negatives=3
+    )
+    train = [json.loads(x) for x in (out / "train.jsonl").read_text().splitlines()]
+    val = [json.loads(x) for x in (out / "val.jsonl").read_text().splitlines()]
+    assert counts == {"train": 1, "val": 1}
+    assert train[0]["repo"] == "t" and val[0]["repo"] == "v"
+    assert train[0]["positive"] == rerank_text(train_pos)
+    assert train[0]["negatives"] == [rerank_text(c) for c in others[:3]]
+    assert train[0]["positive_rank"] == 3
+    assert val[0]["positive_rank"] is None
+
+
+def test_rows_with_too_few_negatives_are_dropped(tmp_path, monkeypatch) -> None:
+    import contextlib
+    import json
+
+    import app.reranker_data as data
+
+    pos = chunk(path="t.py", text="positive")
+    other = chunk(path="o.py", text="other")
+    questions = tmp_path / "questions"
+    questions.mkdir()
+    (questions / "t.jsonl").write_text(
+        json.dumps({"repo": "t", "chunk_id": str(pos.id), "question": "Where?"}) + "\n"
+    )
+    repos = [
+        TrainingRepo(name="t", origin="o/t", commit="c" * 40, split="train"),
+        TrainingRepo(name="v", origin="o/v", commit="c" * 40, split="val"),
+    ]
+    monkeypatch.setattr(data, "index_repos", lambda *a: {"t": "src", "v": "src-v"})
+    monkeypatch.setattr(data, "_chunks_by_id", lambda f, ids: {pos.id: pos})
+    monkeypatch.setattr(data, "candidate_pool", lambda *a, **k: [pos, other])
+    counts = data.build_rows(
+        contextlib.nullcontext, None, _Embedder(), questions, repos, tmp_path / "out"
+    )
+    assert counts == {"train": 0, "val": 0}
