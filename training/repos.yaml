@@ -15,3 +15,4 @@ repos:
   - {name: rich, origin: Textualize/rich, commit: 3a109ccdffe5b2d0e30684a304fbd388e99ce57b, split: train}
   - {name: llm, origin: simonw/llm, commit: 9badf01f54699470a9bade3d2ea97869e0b38aab, split: val}
   - {name: twine, origin: pypa/twine, commit: ecad921d4a44091bf01d5b9ec8833d51bfdf58eb, split: val}
+  - {name: theharvester, origin: laramies/theHarvester, commit: 68795778ae45529921457023e94c5cc3238abfdf, split: val}

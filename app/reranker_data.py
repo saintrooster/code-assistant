@@ -31,7 +31,9 @@ from app.db import CodeChunk
 from app.eval import (
     REPO_ROOT,
     EvalFailure,
+    GoldenSet,
     SourceSpec,
+    _check_source_ranges,
     _index_source,
     _reuse,
     checkout_snapshot,
@@ -43,6 +45,8 @@ from app.retrieval_bench import CachedEmbedder
 from app.settings import Settings
 
 TRAINING_REPOS = REPO_ROOT / "training" / "repos.yaml"
+VAL_QUESTIONS = REPO_ROOT / "training" / "val_questions.yaml"
+VAL_QUESTIONS_PER_SOURCE = {"locate": 12, "explain": 10, "structure": 8, "docs": 10}
 DATA_DIR = REPO_ROOT / ".cache" / "reranker-data"
 TRAIN_REPOS_DIR = "eval/train-repos"
 # Test data: Sherlock and the projects derived from it.
@@ -80,6 +84,24 @@ def load_training_repos(path: Path = TRAINING_REPOS) -> list[TrainingRepo]:
         if not any(repo.split == split for repo in repos):
             raise ValueError(f"no {split} repository in {path}")
     return repos
+
+
+def load_val_questions(path: Path = VAL_QUESTIONS) -> GoldenSet:
+    """Golden-style questions on the val repositories, with checked line ranges.
+
+    A snapshot that is not checked out is skipped, as for the golden set.
+    """
+    questions = GoldenSet.model_validate(
+        yaml.safe_load(path.read_text(encoding="utf-8"))
+    )
+    val_origins = {r.origin for r in load_training_repos() if r.split == "val"}
+    for spec in questions.sources:
+        if spec.origin not in val_origins:
+            raise ValueError(f"{spec.origin} is not a val repository")
+        root = REPO_ROOT / spec.root
+        if root.is_dir():
+            _check_source_ranges(questions, spec, root)
+    return questions
 
 
 def to_source_spec(repo: TrainingRepo) -> SourceSpec:

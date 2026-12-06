@@ -344,3 +344,46 @@ def test_rows_with_too_few_negatives_are_dropped(tmp_path, monkeypatch) -> None:
         contextlib.nullcontext, None, _Embedder(), questions, repos, tmp_path / "out"
     )
     assert counts == {"train": 0, "val": 0}
+
+
+# Golden-style validation questions --------------------------------------------
+
+
+def test_val_questions_are_valid_and_shaped_like_the_golden_set() -> None:
+    from app.reranker_data import VAL_QUESTIONS_PER_SOURCE, load_val_questions
+
+    questions = load_val_questions()
+    val_repos = {r.origin for r in load_training_repos() if r.split == "val"}
+    assert {s.origin for s in questions.sources} == val_repos
+    for source in questions.sources:
+        counts: dict[str, int] = {}
+        for case in questions.cases:
+            if case.source == source.id:
+                counts[case.category] = counts.get(case.category, 0) + 1
+        assert counts == VAL_QUESTIONS_PER_SOURCE
+    assert not any(
+        case.question.startswith(("Which file", "What file"))
+        for case in questions.cases
+    )
+
+
+def test_val_questions_reject_a_training_repo(tmp_path) -> None:
+    from app.reranker_data import VAL_QUESTIONS, load_val_questions
+
+    data = yaml.safe_load(VAL_QUESTIONS.read_text(encoding="utf-8"))
+    data["sources"][0]["origin"] = "pallets/click"
+    path = tmp_path / "val.yaml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="not a val repository"):
+        load_val_questions(path)
+
+
+def test_val_questions_reject_a_range_past_the_end(tmp_path) -> None:
+    from app.reranker_data import VAL_QUESTIONS, load_val_questions
+
+    data = yaml.safe_load(VAL_QUESTIONS.read_text(encoding="utf-8"))
+    data["cases"][0]["expected_locations"][0]["end_line"] = 99_999
+    path = tmp_path / "val.yaml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="outside"):
+        load_val_questions(path)
