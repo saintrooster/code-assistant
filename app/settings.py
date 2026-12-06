@@ -69,7 +69,8 @@ class Settings(BaseSettings):
     retrieval_fts_match: Literal["all", "any"] = "any"
     # Optional cross-encoder pass over the first N fused candidates
     # (app/rerank.py). Unset keeps plain RRF. Aliases: minilm, minilm-l12,
-    # bge, bge-m3, jina-turbo, jina-v2, or a full fastembed model name.
+    # bge, bge-m3, jina-turbo, jina-v2, a full fastembed model name, or the path
+    # of a local ONNX directory (model.onnx + tokenizer.json), e.g. a fine-tuned one.
     retrieval_reranker: str | None = None
     retrieval_rerank_top_n: int = 40
     # Earlier turns of this repository's chat, sent with the next question.

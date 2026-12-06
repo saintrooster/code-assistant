@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 import app.ask
+import app.rerank
 from app.ask import or_terms
 from app.eval import Location
 from app.rerank import (
@@ -158,3 +159,100 @@ def test_retrieve_applies_the_configured_reranker(db, monkeypatch) -> None:
     assert seen == ["Which function wins?"]
     first = min(reranked.traces, key=lambda row: row.fused_rank)
     assert first.chunk_id == best.id
+
+
+# Local ONNX cross-encoder ----------------------------------------------------
+
+
+class _Encoding:
+    def __init__(self, length: int) -> None:
+        self.ids = [1] * length
+        self.attention_mask = [1] * length
+        self.type_ids = [0] * length
+
+
+class _FakeTokenizer:
+    def __init__(self) -> None:
+        self.pairs: list[tuple[str, str]] = []
+
+    def encode_batch(self, pairs):
+        self.pairs.extend(pairs)
+        return [_Encoding(3) for _ in pairs]
+
+
+class _FakeSession:
+    def __init__(self, inputs=("input_ids", "attention_mask"), logits=None) -> None:
+        self._inputs = [SimpleNamespace(name=name) for name in inputs]
+        self._logits = logits
+        self.calls = 0
+        self.last_feed: dict = {}
+
+    def get_inputs(self):
+        return self._inputs
+
+    def run(self, outputs, feed):
+        import numpy as np
+
+        self.calls += 1
+        self.last_feed = feed
+        size = len(feed["input_ids"])
+        if self._logits is not None:
+            return [np.array(self._logits[:size], dtype=np.float32)]
+        return [np.zeros((size, 1), dtype=np.float32)]
+
+
+def test_local_encoder_feeds_only_declared_inputs_and_flattens_logits() -> None:
+    from app.rerank import LocalCrossEncoder
+
+    tokenizer = _FakeTokenizer()
+    session = _FakeSession(logits=[[1.5], [-0.5]])
+    scorer = LocalCrossEncoder(tokenizer, session)
+    assert scorer("q", ["a", "b"]) == [1.5, -0.5]
+    assert set(session.last_feed) == {"input_ids", "attention_mask"}
+    assert session.last_feed["input_ids"].dtype.name == "int64"
+    assert tokenizer.pairs == [("q", "a"), ("q", "b")]
+
+
+def test_local_encoder_batches_by_batch_size() -> None:
+    from app.rerank import LocalCrossEncoder
+
+    session = _FakeSession()
+    scorer = LocalCrossEncoder(_FakeTokenizer(), session, batch_size=2)
+    assert len(scorer("q", ["a", "b", "c"])) == 3
+    assert session.calls == 2
+
+
+def test_load_local_requires_model_and_tokenizer(tmp_path) -> None:
+    from app.rerank import load_local_cross_encoder
+
+    (tmp_path / "model.onnx").write_bytes(b"")
+    with pytest.raises(RerankerError, match="tokenizer.json"):
+        load_local_cross_encoder(tmp_path)
+    (tmp_path / "model.onnx").unlink()
+    (tmp_path / "tokenizer.json").write_text("{}")
+    with pytest.raises(RerankerError, match="model.onnx"):
+        load_local_cross_encoder(tmp_path)
+
+
+def test_local_tokenizer_truncates_pairs_to_512_tokens(tmp_path) -> None:
+    from tokenizers import Tokenizer
+    from tokenizers.models import WordLevel
+    from tokenizers.pre_tokenizers import Whitespace
+
+    from app.rerank import open_tokenizer
+
+    tiny = Tokenizer(WordLevel({"[UNK]": 0, "[PAD]": 1, "x": 2}, unk_token="[UNK]"))
+    tiny.pre_tokenizer = Whitespace()
+    path = tmp_path / "tokenizer.json"
+    tiny.save(str(path))
+    tokenizer = open_tokenizer(path)
+    assert tokenizer.truncation["max_length"] == 512
+    [encoding] = tokenizer.encode_batch([("x " * 10, "x " * 2000)])
+    assert len(encoding.ids) == 512
+
+
+def test_cross_encoder_uses_local_loader_for_a_directory(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(
+        app.rerank, "load_local_cross_encoder", lambda path: lambda q, d: [0.0] * len(d)
+    )
+    assert app.rerank.cross_encoder(str(tmp_path))("q", ["x"]) == [0.0]
