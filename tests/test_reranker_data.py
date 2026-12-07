@@ -382,7 +382,15 @@ def test_val_questions_reject_a_range_past_the_end(tmp_path) -> None:
     from app.reranker_data import VAL_QUESTIONS, load_val_questions
 
     data = yaml.safe_load(VAL_QUESTIONS.read_text(encoding="utf-8"))
-    data["cases"][0]["expected_locations"][0]["end_line"] = 99_999
+    case = data["cases"][0]
+    location = case["expected_locations"][0]
+    location["end_line"] = 99_999
+    # A small checkout of its own, so the check runs without eval/train-repos.
+    root = tmp_path / "snapshot"
+    (root / location["path"]).parent.mkdir(parents=True)
+    (root / location["path"]).write_text("line\n" * 10, encoding="utf-8")
+    source = next(s for s in data["sources"] if s["id"] == case["source"])
+    source["root"] = str(root)
     path = tmp_path / "val.yaml"
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
     with pytest.raises(ValueError, match="outside"):
