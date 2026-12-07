@@ -9,7 +9,6 @@ from app.ask import visible_answer
 from app.settings import Settings
 from app.site import (
     can_delete,
-    reindex_label,
     compact_count,
     eval_status,
     evaluation_table,
@@ -20,6 +19,7 @@ from app.site import (
     github_page,
     read_user,
     redirect_uri,
+    reindex_label,
     sign_state,
     sign_user,
     tree_html,

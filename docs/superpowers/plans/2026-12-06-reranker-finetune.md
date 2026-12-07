@@ -66,23 +66,29 @@ def test_local_encoder_feeds_only_declared_inputs_and_flattens_logits():
     assert set(fake_session.last_feed) == {"input_ids", "attention_mask"}
     assert fake_tokenizer.pairs == [("q", "a"), ("q", "b")]
 
+
 def test_local_encoder_batches_by_batch_size():
     scorer = LocalCrossEncoder(fake_tokenizer, fake_session, batch_size=2)
     assert len(scorer("q", ["a", "b", "c"])) == 3
     assert fake_session.calls == 2
+
 
 def test_load_local_requires_model_and_tokenizer(tmp_path):
     (tmp_path / "model.onnx").write_bytes(b"")
     with pytest.raises(RerankerError, match="tokenizer.json"):
         load_local_cross_encoder(tmp_path)
 
+
 def test_load_local_sets_truncation_to_512(tmp_path, monkeypatch):
     # monkeypatch tokenizers.Tokenizer.from_file and onnxruntime.InferenceSession
     load_local_cross_encoder(tmp_path)
     assert recorded_truncation["max_length"] == 512
 
+
 def test_cross_encoder_uses_local_loader_for_a_directory(tmp_path, monkeypatch):
-    monkeypatch.setattr(app.rerank, "load_local_cross_encoder", lambda p: lambda q, d: [0.0] * len(d))
+    monkeypatch.setattr(
+        app.rerank, "load_local_cross_encoder", lambda p: lambda q, d: [0.0] * len(d)
+    )
     assert app.rerank.cross_encoder(str(tmp_path))("q", ["x"]) == [0.0]
 ```
 
@@ -130,20 +136,39 @@ git commit -m "feat(rerank): load a fine-tuned cross-encoder from a local ONNX d
 
 ```python
 def test_rejects_sherlock_and_derivatives(tmp_path):
-    for origin in ("sherlock-project/sherlock", "someone/Sherlock-fork", "soxoj/maigret"):
-        path = write_repos(tmp_path, [repo(origin=origin)] + [repo(name="v", split="val")])
+    for origin in (
+        "sherlock-project/sherlock",
+        "someone/Sherlock-fork",
+        "soxoj/maigret",
+    ):
+        path = write_repos(
+            tmp_path, [repo(origin=origin)] + [repo(name="v", split="val")]
+        )
         with pytest.raises(ValueError, match="test data"):
             load_training_repos(path)
 
+
 def test_rejects_duplicate_names_and_requires_both_splits(tmp_path):
     with pytest.raises(ValueError, match="duplicate"):
-        load_training_repos(write_repos(tmp_path, [repo(name="a"), repo(name="a", split="val")]))
+        load_training_repos(
+            write_repos(tmp_path, [repo(name="a"), repo(name="a", split="val")])
+        )
     with pytest.raises(ValueError, match="val"):
         load_training_repos(write_repos(tmp_path, [repo(name="a")]))
 
+
 def test_source_spec_points_into_train_repos():
-    spec = to_source_spec(TrainingRepo(name="click", origin="pallets/click", commit="c" * 40, split="train"))
-    assert (spec.root, spec.kind, spec.origin) == ("eval/train-repos/click", "fixture", "pallets/click")
+    spec = to_source_spec(
+        TrainingRepo(
+            name="click", origin="pallets/click", commit="c" * 40, split="train"
+        )
+    )
+    assert (spec.root, spec.kind, spec.origin) == (
+        "eval/train-repos/click",
+        "fixture",
+        "pallets/click",
+    )
+
 
 def test_shipped_repo_list_is_valid():
     repos = load_training_repos()
@@ -199,26 +224,46 @@ git commit -m "feat(reranker-data): pin and index training repositories"
 
 ```python
 def test_eligible_chunks_drop_tests_and_tiny_chunks_and_are_deterministic():
-    chunks = [chunk(path="tests/test_x.py"), chunk(path="pkg/x_test.py"),
-              chunk(path="pkg/a.py", text="x = 1\n"), *[chunk(path=f"pkg/m{i}.py") for i in range(10)]]
+    chunks = [
+        chunk(path="tests/test_x.py"),
+        chunk(path="pkg/x_test.py"),
+        chunk(path="pkg/a.py", text="x = 1\n"),
+        *[chunk(path=f"pkg/m{i}.py") for i in range(10)],
+    ]
     first = eligible_chunks(chunks, limit=5, seed=1)
     assert len(first) == 5 and first == eligible_chunks(chunks, limit=5, seed=1)
-    assert all(not c.path.startswith("tests/") and not c.path.endswith("_test.py") for c in first)
+    assert all(
+        not c.path.startswith("tests/") and not c.path.endswith("_test.py")
+        for c in first
+    )
+
 
 def test_parse_questions_accepts_fenced_json_and_rejects_junk():
-    assert parse_questions('```json\n["Where is X?", "How does Y work?"]\n```') == ["Where is X?", "How does Y work?"]
+    assert parse_questions('```json\n["Where is X?", "How does Y work?"]\n```') == [
+        "Where is X?",
+        "How does Y work?",
+    ]
     assert parse_questions("Sure! Here are some questions") == []
     assert parse_questions('[1, "ok question here?"]') == ["ok question here?"]
-    assert parse_questions('["a?", "b question here?", "c question here?"]', limit=2) == ["b question here?", "c question here?"]  # "a?" < 10 chars
+    assert parse_questions(
+        '["a?", "b question here?", "c question here?"]', limit=2
+    ) == ["b question here?", "c question here?"]  # "a?" < 10 chars
+
 
 def test_prompt_contains_inference_text_and_rules():
     c = chunk(path="pkg/a.py", symbol_name="load_config")
     prompt = question_prompt(c)
-    assert rerank_text(c) in prompt and "JSON array" in prompt and "at most one" in prompt
+    assert (
+        rerank_text(c) in prompt and "JSON array" in prompt and "at most one" in prompt
+    )
+
 
 def test_mentions_symbol_is_case_insensitive_and_ignores_missing_names():
-    assert mentions_symbol("Where is Load_Config defined?", chunk(symbol_name="load_config"))
+    assert mentions_symbol(
+        "Where is Load_Config defined?", chunk(symbol_name="load_config")
+    )
     assert not mentions_symbol("Where is config loaded?", chunk(symbol_name=None))
+
 
 def test_generation_resumes_and_survives_bad_output(tmp_path):
     out = tmp_path / "q.jsonl"
@@ -279,16 +324,27 @@ def test_same_place_overlapping_lines_or_identical_text():
     assert not same_place(a, chunk(path="p.py", start=21, end=30))
     assert same_place(a, chunk(path="vendor/p.py", start=1, end=5, text="def f(): ..."))
 
+
 def test_pick_negatives_skips_positive_and_its_twins_keeps_pool_order():
     pos = chunk(path="p.py", start=10, end=20)
-    pool = [chunk(path="p.py", start=15, end=25), pos, chunk(path="a.py"), chunk(path="b.py"), chunk(path="c.py")]
+    pool = [
+        chunk(path="p.py", start=15, end=25),
+        pos,
+        chunk(path="a.py"),
+        chunk(path="b.py"),
+        chunk(path="c.py"),
+    ]
     assert [c.path for c in pick_negatives(pool, pos, k=2)] == ["a.py", "b.py"]
+
 
 def test_rows_are_split_by_repo_and_use_inference_text(tmp_path):
     # fake pool: monkeypatch candidate_pool to return chunks of that repo; two repos, one per split
     counts = build_rows(..., repos=[train_repo, val_repo], out_dir=tmp_path)
-    train = read_jsonl(tmp_path / "train.jsonl"); val = read_jsonl(tmp_path / "val.jsonl")
-    assert {r["repo"] for r in train} == {"train-repo"} and {r["repo"] for r in val} == {"val-repo"}
+    train = read_jsonl(tmp_path / "train.jsonl")
+    val = read_jsonl(tmp_path / "val.jsonl")
+    assert {r["repo"] for r in train} == {"train-repo"} and {
+        r["repo"] for r in val
+    } == {"val-repo"}
     assert train[0]["positive"] == rerank_text(positive_chunk)
     assert counts == {"train": len(train), "val": len(val)}
 ```
