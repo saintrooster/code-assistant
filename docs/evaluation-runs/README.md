@@ -11,5 +11,6 @@ Write-ups of benchmark runs on [`sherlock-project/sherlock@e40a45e`](https://git
 | 2026-11-29 | runs `aa699872`, `3a5fb16e` (in the README) | Claim check: unsupported claims are shortened or removed before the answer is shown | 83.1% | 93.6% · 93.9% | **passed** |
 | 2026-11-30 | [Cross-encoder comparison](retrieval-comparison-rerankers.md) | MiniLM-L6, jina-turbo and bge-reranker-v2-m3 on the old hybrid search; retrieval only | 89.2% with MiniLM | — | — |
 | 2026-11-30 | [Retrieval comparison](retrieval-comparison.md) | Full-text search matches any content word, not every word | **95.4%** | 90.2% · 91.9% (E2E runs `4f13f966`, `9b597720`) | **passed** |
+| 2026-12-08 | [Answer stage](answer-stage-2026-12-08.md) | Gate on the mean of 3 runs. Review of answer-stage failures. Prompt v4 (answer partly instead of abstaining) dropped abstention recall to 46.7% and was reverted | 95.4% | 89.5% (series mean; 6-run mean 90.4%) | failed (citation support, provider latency) |
 
 The retrieval reports come from `python -m app.retrieval_bench` and do not call the answer model. The end-to-end runs come from `python -m app.eval run`.
