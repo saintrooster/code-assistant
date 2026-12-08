@@ -1,0 +1,7 @@
+# Training venv for training/train_reranker.py (Python 3.13). Not the app venv.
+# Install torch first, from the CUDA wheel index that matches your driver:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+sentence-transformers>=4.1
+datasets>=3
+accelerate>=1
+optimum[onnxruntime]>=1.24

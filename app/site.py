@@ -22,6 +22,7 @@ from app.ask import (
     FinalEvent,
     TokenEvent,
     answer_question,
+    index_outdated,
     link_source_markers,
     visible_answer,
 )
@@ -431,6 +432,19 @@ def can_delete(status: str) -> bool:
     return status in {"pending", "indexing", "ready", "failed"}
 
 
+def reindex_label(status: str, *, outdated: bool) -> str | None:
+    """The button that indexes a source again, or None when none is offered.
+
+    A failed source is retried. A ready source indexed with another embedding
+    model is reindexed, because its vectors cannot be searched.
+    """
+    if status == "failed":
+        return "Retry indexing"
+    if status == "ready" and outdated:
+        return "Reindex"
+    return None
+
+
 def format_index_progress(
     stage: str | None, files_kept: int | None, embedded: int, total: int
 ) -> str:
@@ -771,10 +785,14 @@ def _repo_header(
                 st.link_button("View on GitHub", page)
             if can_delete(status) and st.button("Delete", key="delete-source"):
                 _delete(settings, owner, shown.id)
-            if status == "failed" and st.button("Retry indexing", key="retry-source"):
+            outdated = index_outdated(shown, settings)
+            label = reindex_label(status, outdated=bool(outdated))
+            if label and st.button(label, key="retry-source"):
                 _retry(settings, owner, shown.id)
     if error and status == "failed":
         st.error(error)
+    elif status == "ready" and outdated:
+        st.warning(outdated)
 
 
 def _github_meta(origin: str) -> dict | None:
@@ -1553,8 +1571,9 @@ def _delete(settings: Settings, owner: uuid.UUID, source_id: uuid.UUID) -> None:
 def _retry(settings: Settings, owner: uuid.UUID, source_id: uuid.UUID) -> None:
     with _session(settings) as db:
         source = get_source(db, owner, source_id)
-        if source is None or source.status != "failed":
-            st.error("Only a failed source can be retried.")
+        outdated = source is not None and bool(index_outdated(source, settings))
+        if source is None or reindex_label(source.status, outdated=outdated) is None:
+            st.error("Only a failed or outdated source can be indexed again.")
             return
         if _active_jobs(db, owner):
             st.error("Wait until the current source finishes indexing.")

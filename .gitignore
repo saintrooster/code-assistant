@@ -28,3 +28,9 @@ htmlcov/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Fine-tuned reranker models (training/train_reranker.py); not committed.
+/models/
+
+# Snapshots of the reranker training repositories (training/repos.yaml).
+/eval/train-repos/

@@ -42,6 +42,7 @@ from app.ask import (
     TokenEvent,
     answer_question,
     github_permalink,
+    index_outdated,
     visible_answer,
 )
 from app.db import (
@@ -829,8 +830,15 @@ def create_app(
         db: Session = Depends(_db),
     ) -> SourceOut:
         source = _owned(db, user.id, source_id)
-        if source.status != "failed":
-            raise APIError(409, "not_failed", "Only a failed source can be retried.")
+        outdated = source.status == "ready" and index_outdated(
+            source, app.state.settings
+        )
+        if source.status != "failed" and not outdated:
+            raise APIError(
+                409,
+                "not_failed",
+                "Only a failed or outdated source can be indexed again.",
+            )
         if _active_jobs(db, user.id):
             raise APIError(
                 429,
@@ -891,6 +899,9 @@ def create_app(
                 f"This source is {source.status} and cannot be asked yet.",
                 status=source.status,
             )
+        outdated = index_outdated(source, app.state.settings)
+        if outdated:
+            raise APIError(409, "index_outdated", outdated)
         target = None
         if body.target_path:
             target = Target(
