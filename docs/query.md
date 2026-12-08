@@ -107,7 +107,7 @@ Full-text search covers chunk bodies, not only symbol names. A "where is the age
 
 ### Packing
 
-Spans are packed in fused order, at most 12 spans and 8,000 tokens. A documentation file, the whole `tests/` directory, or `data.json` contributes at most two of those spans. Other code contributes at most four. The directory shares one budget, so five test files together still take two spans. Further chunks of that group are sent only when different files cannot fill the 12 spans. A file merely named in the question keeps the same limit, and the other hits use the spans that remain. An explicit file target still sends that file's own chunks first, up to the full budget.
+Spans are packed in fused order, at most 12 spans and 8,000 tokens. A documentation file, the whole `tests/` directory, or `data.json` contributes at most two of those spans. Other code contributes at most four. The directory shares one budget, so five test files together still take two spans. Documentation and tests together take at most four spans (`RETRIEVAL_MAX_SIDE_SPANS`): on repositories with a large `docs/` folder they otherwise crowded the code out of the context. Further chunks of that group are sent only when different files cannot fill the 12 spans. A file merely named in the question keeps the same limit, and the other hits use the spans that remain. An explicit file target still sends that file's own chunks first, up to the full budget.
 
 ### Scoped
 
@@ -146,7 +146,7 @@ The prompt has four parts with different trust levels. The history part is omitt
 
 The model has no tools and no network access. The default answer model is `gpt-6-luna` (`llm_model`). `LLM_API_KEY` and `LLM_BASE_URL` select an OpenAI-compatible chat endpoint. Output is capped at 1,500 tokens. The request sets `reasoning_effort` to `none`, so those tokens are the answer text.
 
-The prompt template version is `1` (`PROMPT_VERSION`), stored on the query. Sections appear in this order: trusted rules, `<<<MAP>>>`, spans `<<<SOURCE S1 ...>>>`, `<<<HISTORY>>>` when this chat already has answers, then `<<<QUESTION>>>`. A `<<<` inside a chunk, a history turn, or the question is escaped to `<\<\<`, so that text cannot close its own block.
+The prompt template version is `3` (`PROMPT_VERSION`), stored on the query. Sections appear in this order: trusted rules, `<<<MAP>>>`, spans `<<<SOURCE S1 ...>>>`, `<<<HISTORY>>>` when this chat already has answers, then `<<<QUESTION>>>`. A `<<<` inside a chunk, a history turn, or the question is escaped to `<\<\<`, so that text cannot close its own block.
 
 The model must:
 

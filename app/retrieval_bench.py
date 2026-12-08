@@ -313,6 +313,7 @@ def run_bench(
 ) -> dict:
     log = log or (lambda message: print(message, flush=True))
     golden = golden or load_golden()
+    golden = golden.only(golden.sources[0].id)
     cases = [case for case in golden.cases if case.answerable]
     source_id = find_source(session_factory, settings, golden)
     embedder = embedder or CachedEmbedder(settings)

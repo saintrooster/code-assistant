@@ -1,6 +1,6 @@
 # Code Assistant
 
-Ask a question about a GitHub repository and follow the answer back to the exact lines of the indexed commit. Hybrid retrieval (pgvector + PostgreSQL full-text, fused with RRF, optional cross-encoder rerank) feeds an LLM that must cite its sources; a second model call checks every cited claim against the lines it cites. Every answer keeps a full retrieval trace, and every change is gated by an 80-question benchmark.
+Ask a question about a GitHub repository and follow the answer back to the exact lines of the indexed commit. Hybrid retrieval (pgvector + PostgreSQL full-text, fused with RRF, optional cross-encoder rerank) feeds an LLM that must cite its sources; a second model call checks every cited claim against the lines it cites. Every answer keeps a full retrieval trace, and every change is gated by a 200-question benchmark on four repositories.
 
 **Stack:** Python · PostgreSQL 16 + pgvector · Tree-sitter · LangGraph · MCP · FastAPI · Streamlit · ONNX cross-encoders · Docker Compose · 500+ pytest tests
 
@@ -166,11 +166,11 @@ docker compose exec -T postgres createdb -U pr1 pr1_eval
 $env:DATABASE_URL = "postgresql+psycopg://pr1:pr1@localhost:5433/pr1_eval"
 python -m alembic upgrade head
 python -m app.eval prepare
-python -m app.eval run              # end-to-end: 80 questions, ~5.5 min, ~$0.05
+python -m app.eval run              # end-to-end: 3 runs of 200 questions on 4 repositories, ~40 min, ~$0.40
 python -m app.retrieval_bench       # retrieval only: reuses the index, no LLM calls
 ```
 
-`prepare` fetches the pinned public snapshot on first use and verifies its revision and labelled lines. `eval run` uses the configured providers and writes a new result; a completed run exits with code 1 when a quality threshold fails. `retrieval_bench` embeds the 80 questions once (cached under `.cache/`), downloads the cross-encoders on first use and writes [docs/evaluation-runs/retrieval-comparison.md](docs/evaluation-runs/retrieval-comparison.md); `--rerankers minilm` skips the slow models. In the site’s **Evaluation** tab, **Run evaluation** runs the same set for the signed-in user’s ready Sherlock source at the pinned revision. [Golden set](app/golden.yaml)
+`prepare` fetches the four pinned public snapshots on first use and verifies its revision and labelled lines. `eval run` uses the configured providers and writes a new result; the gate reads the mean of three identical runs, since a single run moves by 1–2 points, and a completed series exits with code 1 when a quality threshold fails (`--repeat 1` for a quick single run, `--source sherlock` for one repository). `retrieval_bench` embeds the 80 questions once (cached under `.cache/`), downloads the cross-encoders on first use and writes [docs/evaluation-runs/retrieval-comparison.md](docs/evaluation-runs/retrieval-comparison.md); `--rerankers minilm` skips the slow models. In the site’s **Evaluation** tab, **Run evaluation** runs the same set for the signed-in user’s ready Sherlock source at the pinned revision. [Golden set](app/golden.yaml)
 
 The images in this README are rebuilt with `python scripts/readme_assets.py chart` and, against a local site, `python scripts/readme_assets.py screens --user <id>` (needs Playwright); `demo --user <id>` records the GIF (asks the model once, needs ffmpeg).
 

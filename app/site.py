@@ -988,7 +988,7 @@ def _evaluation(settings: Settings, owner: uuid.UUID, source_id: uuid.UUID) -> N
     with title:
         st.markdown("<div class='page-title'>Evaluation</div>", unsafe_allow_html=True)
         st.caption("Release gate on 80 labelled Sherlock questions.")
-    golden = load_golden()
+    golden = load_golden().only("sherlock")
     scope = benchmark_scope(owner, source_id, golden)
     with _session(settings) as db:
         source = get_source(db, owner, source_id)
