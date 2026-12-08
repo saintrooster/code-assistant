@@ -64,6 +64,9 @@ class Settings(BaseSettings):
     retrieval_rrf_k: int = 60
     retrieval_max_spans: int = 12
     retrieval_max_tokens: int = 8_000
+    # Documentation and tests together take at most this many of the spans
+    # in general retrieval; code fills the rest. Free spans still go to them.
+    retrieval_max_side_spans: int = 4
     # Full-text leg of hybrid search: "all" needs every question word in one
     # chunk, "any" matches any content word (app/retrieval_bench.py compares).
     retrieval_fts_match: Literal["all", "any"] = "any"

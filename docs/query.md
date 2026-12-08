@@ -107,7 +107,7 @@ Full-text search covers chunk bodies, not only symbol names. A "where is the age
 
 ### Packing
 
-Spans are packed in fused order, at most 12 spans and 8,000 tokens. A documentation file, the whole `tests/` directory, or `data.json` contributes at most two of those spans. Other code contributes at most four. The directory shares one budget, so five test files together still take two spans. Further chunks of that group are sent only when different files cannot fill the 12 spans. A file merely named in the question keeps the same limit, and the other hits use the spans that remain. An explicit file target still sends that file's own chunks first, up to the full budget.
+Spans are packed in fused order, at most 12 spans and 8,000 tokens. A documentation file, the whole `tests/` directory, or `data.json` contributes at most two of those spans. Other code contributes at most four. The directory shares one budget, so five test files together still take two spans. Documentation and tests together take at most four spans (`RETRIEVAL_MAX_SIDE_SPANS`): on repositories with a large `docs/` folder they otherwise crowded the code out of the context. Further chunks of that group are sent only when different files cannot fill the 12 spans. A file merely named in the question keeps the same limit, and the other hits use the spans that remain. An explicit file target still sends that file's own chunks first, up to the full budget.
 
 ### Scoped
 

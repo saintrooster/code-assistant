@@ -618,6 +618,7 @@ def config_snapshot(settings: Settings) -> dict:
         "retrieval_rrf_k": settings.retrieval_rrf_k,
         "retrieval_max_spans": settings.retrieval_max_spans,
         "retrieval_max_tokens": settings.retrieval_max_tokens,
+        "retrieval_max_side_spans": settings.retrieval_max_side_spans,
         "retrieval_fts_match": settings.retrieval_fts_match,
         "retrieval_reranker": settings.retrieval_reranker,
         "retrieval_rerank_top_n": settings.retrieval_rerank_top_n,
@@ -647,6 +648,7 @@ def index_fingerprint(settings: Settings) -> str:
     # force a re-index.
     for key in (
         "retrieval_fts_match",
+        "retrieval_max_side_spans",
         "retrieval_reranker",
         "retrieval_rerank_top_n",
         "prompt_version",

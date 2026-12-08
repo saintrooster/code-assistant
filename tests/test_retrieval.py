@@ -885,3 +885,63 @@ def test_readme_does_not_displace_a_search_hit(db) -> None:
     sent = {span.chunk_id for span in result.spans}
     assert sent == {first.id, second.id}
     assert readme.id not in sent
+
+
+def _many_docs_and_code(db, source):
+    docs = [
+        _chunk(
+            db,
+            source,
+            f"docs/page_{index}.md",
+            f"timeout notes {index}\n",
+            embedding=[0.1, 0.2, 0.3, 0.05],
+            file_kind="documentation",
+            language="markdown",
+        )
+        for index in range(8)
+    ]
+    code = [
+        _chunk(
+            db,
+            source,
+            f"pkg/part_{index}.py",
+            f"def part_{index}():\n    return {index}\n",
+            symbol_name=f"part_{index}",
+            symbol_kind="function",
+            embedding=[0.1, 0.2, 0.3, 0.8],
+        )
+        for index in range(12)
+    ]
+    return docs, code
+
+
+def test_documentation_and_tests_share_four_spans(db) -> None:
+    source = _source(db)
+    docs, code = _many_docs_and_code(db, source)
+    result = _ask(db, source, "How does the timeout work?")
+    sent = [span.chunk_id for span in result.spans]
+    doc_ids = {item.id for item in docs}
+    assert len(sent) == 12
+    assert sum(chunk_id in doc_ids for chunk_id in sent) == 4
+    assert sent[:4] == [item.id for item in docs[:4]]
+    assert sum(item.id in sent for item in code) == 8
+
+
+def test_documentation_fills_spans_that_code_leaves_free(db) -> None:
+    source = _source(db)
+    docs, code = _many_docs_and_code(db, source)
+    for item in code[4:]:
+        db.delete(item)
+    db.flush()
+    result = _ask(db, source, "How does the timeout work?")
+    sent = [span.chunk_id for span in result.spans]
+    assert len(sent) == 12
+    assert all(item.id in sent for item in docs)
+
+
+def test_side_span_limit_is_a_setting(db) -> None:
+    source = _source(db)
+    docs, _ = _many_docs_and_code(db, source)
+    result = _ask(db, source, "How does the timeout work?", retrieval_max_side_spans=6)
+    sent = {span.chunk_id for span in result.spans}
+    assert sum(item.id in sent for item in docs) == 6
