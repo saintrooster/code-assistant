@@ -548,7 +548,11 @@ def retrieve(
     # A file named in the question keeps its own limit. An explicit target
     # still receives that file ahead of everything else.
     if target is None or not target.path:
-        send_order = _spread(send_order, settings.retrieval_max_spans)
+        send_order = _spread(
+            send_order,
+            settings.retrieval_max_spans,
+            settings.retrieval_max_side_spans,
+        )
     for extra in send_order:
         if all(hit.chunk.id != extra.id for hit in hits):
             hits.append(_Hit(chunk=extra, fused_rank=len(hits) + 1))
@@ -1012,27 +1016,43 @@ def _file_limit(chunk: CodeChunk) -> int:
     return MAX_CODE_CHUNKS_PER_FILE
 
 
-def _spread(chunks: list[CodeChunk], max_spans: int) -> list[CodeChunk]:
+def _spread(
+    chunks: list[CodeChunk], max_spans: int, max_side_spans: int | None = None
+) -> list[CodeChunk]:
     """Keep one group from filling the packed spans.
 
     A documentation file, the whole tests directory, or data.json takes at
-    most two spans. Other code takes at most four. Further chunks of that
-    group stay behind the packed set. When other files cannot fill the span
-    budget, those extra chunks fill the free spans in their original order.
-    An explicit file target does not use this.
+    most two spans. Other code takes at most four. Documentation and tests
+    together take at most max_side_spans: on repositories with large docs
+    they otherwise crowd the code out. Further chunks stay behind the packed
+    set. When other files cannot fill the span budget, those extra chunks
+    fill the free spans in their original order. An explicit file target
+    does not use this.
     """
     chosen: list[CodeChunk] = []
     deferred: list[CodeChunk] = []
     counts: dict[str, int] = {}
+    side = 0
     for chunk in chunks:
         key = _budget_key(chunk)
         count = counts.get(key, 0)
-        if len(chosen) >= max_spans or count >= _file_limit(chunk):
+        is_side = _is_side(chunk)
+        if (
+            len(chosen) >= max_spans
+            or count >= _file_limit(chunk)
+            or (is_side and max_side_spans is not None and side >= max_side_spans)
+        ):
             deferred.append(chunk)
             continue
         chosen.append(chunk)
         counts[key] = count + 1
+        side += is_side
     return chosen + deferred
+
+
+def _is_side(chunk: CodeChunk) -> bool:
+    """Documentation or tests: context for code questions, not the code itself."""
+    return chunk.chunk_kind == "documentation" or _budget_key(chunk) == "tests/"
 
 
 def _pack(chunks: list[CodeChunk], max_spans: int, max_tokens: int) -> list[CodeChunk]:

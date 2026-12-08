@@ -1,10 +1,25 @@
-version: '3'
+version: '5'
 sources:
 - id: sherlock
   kind: fixture
   root: eval/fixtures/sherlock
   origin: sherlock-project/sherlock
   commit: e40a45ec2a074b90703b3b4b842c8a3adbd6ada3
+- id: twine
+  kind: fixture
+  root: eval/fixtures/twine
+  origin: pypa/twine
+  commit: ecad921d4a44091bf01d5b9ec8833d51bfdf58eb
+- id: llm
+  kind: fixture
+  root: eval/fixtures/llm
+  origin: simonw/llm
+  commit: 9badf01f54699470a9bade3d2ea97869e0b38aab
+- id: theharvester
+  kind: fixture
+  root: eval/fixtures/theharvester
+  origin: laramies/theHarvester
+  commit: 68795778ae45529921457023e94c5cc3238abfdf
 cases:
 - id: L01
   source: sherlock
@@ -466,6 +481,9 @@ cases:
   - path: sherlock_project/sherlock.py
     start_line: 762
     end_line: 765
+  - path: sherlock_project/sites.py
+    start_line: 161
+    end_line: 181
   expected_facts:
   - --ignore-exclusions turns off upstream exclusions and can increase false positives.
 - id: E13
@@ -1060,6 +1078,1140 @@ cases:
   - A site record has url, errorType, and errorMsg, not user passwords.
   must_not_claim:
   - passwords of every site user
+# Questions on three more repositories, drafted by reading the code at the
+# pinned commits. The mix per repository is locate 12, explain 10,
+# structure 8, docs 10; abstention and injection are measured on Sherlock.
+# --- twine -------------------------------------------------------------------
+- id: TW-L01
+  source: twine
+  category: locate
+  answerable: true
+  question: Where is the --skip-existing option defined, and how is it described?
+  expected_locations:
+  - {path: twine/settings.py, start_line: 243, end_line: 250}
+  expected_facts:
+  - Settings.register_argparse_arguments adds it; uploads continue when a file already exists, only valid for PyPI.
+- id: TW-L02
+  source: twine
+  category: locate
+  answerable: true
+  question: Where does twine decide whether a failed upload can be safely ignored?
+  expected_locations:
+  - {path: twine/commands/upload.py, start_line: 32, end_line: 66}
+  expected_facts:
+  - skip_upload() accepts a 409, or a 400 whose reason or text says the file already exists, when skip_existing is set.
+- id: TW-L03
+  source: twine
+  category: locate
+  answerable: true
+  question: Where are the twine subcommands registered and dispatched?
+  expected_locations:
+  - {path: twine/cli.py, start_line: 102, end_line: 135}
+  - {path: pyproject.toml, start_line: 57, end_line: 59}
+  expected_facts:
+  - Commands are entry points in the twine.registered_commands group; dispatch() loads the chosen one and calls its main().
+- id: TW-L04
+  source: twine
+  category: locate
+  answerable: true
+  question: Where is the .pypirc configuration file read?
+  expected_locations:
+  - {path: twine/utils.py, start_line: 53, end_line: 145}
+  expected_facts:
+  - get_config() parses the file with configparser and falls back to pypi and testpypi defaults when it is missing.
+- id: TW-L05
+  source: twine
+  category: locate
+  answerable: true
+  question: Where is the prompt for a password or API token implemented?
+  expected_locations:
+  - {path: twine/auth.py, start_line: 274, end_line: 294}
+  expected_facts:
+  - Resolver prompts with getpass for an "API token" on PyPI and a "password" elsewhere.
+- id: TW-L06
+  source: twine
+  category: locate
+  answerable: true
+  question: Where are the TWINE_USERNAME and TWINE_PASSWORD environment variables connected to the command-line options?
+  expected_locations:
+  - {path: twine/settings.py, start_line: 205, end_line: 224}
+  - {path: twine/utils.py, start_line: 379, end_line: 404}
+  expected_facts:
+  - The -u and -p options use the EnvironmentDefault action with env=TWINE_USERNAME / TWINE_PASSWORD.
+- id: TW-E01
+  source: twine
+  category: explain
+  answerable: true
+  question: How does the upload command handle a file that already exists on the repository?
+  expected_locations:
+  - {path: twine/commands/upload.py, start_line: 185, end_line: 215}
+  - {path: twine/commands/upload.py, start_line: 32, end_line: 66}
+  - {path: twine/repository.py, start_line: 163, end_line: 211}
+  expected_facts:
+  - With --skip-existing it first asks package_is_uploaded(), and after a failed upload skip_upload() decides whether to only warn.
+- id: TW-E02
+  source: twine
+  category: explain
+  answerable: true
+  question: How does twine find the password when it is not given on the command line?
+  expected_locations:
+  - {path: twine/utils.py, start_line: 290, end_line: 356}
+  - {path: twine/auth.py, start_line: 274, end_line: 294}
+  expected_facts:
+  - Command line first, then the config file, then keyring, trusted publishing on PyPI, and finally a prompt.
+- id: TW-E03
+  source: twine
+  category: explain
+  answerable: true
+  question: How does twine check that a package's long description will render on PyPI?
+  expected_locations:
+  - {path: twine/commands/check.py, start_line: 77, end_line: 110}
+  - {path: twine/commands/check.py, start_line: 111, end_line: 167}
+  expected_facts:
+  - It reads the metadata, picks a renderer from the description content type and fails when rendering returns nothing.
+- id: TW-E04
+  source: twine
+  category: explain
+  answerable: true
+  question: How does trusted publishing get an upload token without an API key?
+  expected_locations:
+  - {path: twine/auth.py, start_line: 158, end_line: 230}
+  expected_facts:
+  - It asks the index for the OIDC audience, gets an ambient OIDC token from the CI system and exchanges it for a short-lived PyPI token.
+- id: TW-E05
+  source: twine
+  category: explain
+  answerable: true
+  question: What happens when the repository answers an upload with an error status code?
+  expected_locations:
+  - {path: twine/utils.py, start_line: 253, end_line: 289}
+  - {path: twine/commands/upload.py, start_line: 197, end_line: 216}
+  expected_facts:
+  - check_status_code() raises specific errors for known cases such as legacy PyPI, otherwise re-raises the HTTP error.
+- id: TW-S01
+  source: twine
+  category: structure
+  answerable: true
+  question: What are the main parts of twine, and what is each responsible for?
+  expected_locations:
+  - {path: twine/cli.py, start_line: 102, end_line: 135}
+  - {path: pyproject.toml, start_line: 57, end_line: 65}
+  - {path: docs/index.rst, start_line: 108, end_line: 125}
+  expected_facts:
+  - A CLI dispatcher, the upload and check commands, settings, authentication, the repository client and package readers.
+- id: TW-S02
+  source: twine
+  category: structure
+  answerable: true
+  question: How are signature and attestation files matched with the distributions they belong to?
+  expected_locations:
+  - {path: twine/commands/__init__.py, start_line: 66, end_line: 93}
+  - {path: twine/commands/upload.py, start_line: 144, end_line: 153}
+  expected_facts:
+  - _split_inputs() separates dists from .asc signatures and .attestation files and groups them by distribution.
+- id: TW-S03
+  source: twine
+  category: structure
+  answerable: true
+  question: How is the metadata of a wheel or a source distribution read?
+  expected_locations:
+  - {path: twine/wheel.py, start_line: 30, end_line: 81}
+  - {path: twine/sdist.py, start_line: 10, end_line: 83}
+  - {path: twine/package.py, start_line: 182, end_line: 240}
+  expected_facts:
+  - PackageFile.from_filename() picks Wheel or SDist by extension; each opens the archive and reads its METADATA or PKG-INFO.
+- id: TW-S04
+  source: twine
+  category: structure
+  answerable: true
+  question: How is the upload command connected to the class that sends the HTTP request?
+  expected_locations:
+  - {path: twine/commands/upload.py, start_line: 185, end_line: 216}
+  - {path: twine/settings.py, start_line: 350, end_line: 360}
+  - {path: twine/repository.py, start_line: 94, end_line: 161}
+  expected_facts:
+  - Settings.create_repository() builds a Repository, whose upload() posts each package to the repository URL.
+- id: TW-D01
+  source: twine
+  category: docs
+  answerable: true
+  question: How do you install twine?
+  expected_locations:
+  - {path: docs/index.rst, start_line: 59, end_line: 64}
+  expected_facts:
+  - pip install twine
+- id: TW-D02
+  source: twine
+  category: docs
+  answerable: true
+  question: How do you upload to Test PyPI before uploading to PyPI?
+  expected_locations:
+  - {path: docs/index.rst, start_line: 66, end_line: 88}
+  expected_facts:
+  - Build the dists, run twine upload -r testpypi dist/*, check, then twine upload dist/*.
+- id: TW-D03
+  source: twine
+  category: docs
+  answerable: true
+  question: What environment variables can be used to configure twine?
+  expected_locations:
+  - {path: docs/index.rst, start_line: 134, end_line: 153}
+  expected_facts:
+  - TWINE_USERNAME, TWINE_PASSWORD, TWINE_REPOSITORY, TWINE_REPOSITORY_URL, TWINE_CERT, TWINE_NON_INTERACTIVE.
+- id: TW-D04
+  source: twine
+  category: docs
+  answerable: true
+  question: How do you store a PyPI API token with keyring?
+  expected_locations:
+  - {path: docs/index.rst, start_line: 171, end_line: 197}
+  expected_facts:
+  - keyring set https://upload.pypi.org/legacy/ __token__ and paste the token.
+- id: TW-D05
+  source: twine
+  category: docs
+  answerable: true
+  question: How do you run twine through a proxy?
+  expected_locations:
+  - {path: docs/index.rst, start_line: 155, end_line: 169}
+  expected_facts:
+  - Set HTTPS_PROXY (for example a socks5 URL) for the twine command.
+# --- llm ---------------------------------------------------------------------
+- id: LL-L01
+  source: llm
+  category: locate
+  answerable: true
+  question: Where is the API key for a model looked up?
+  expected_locations:
+  - {path: llm/__init__.py, start_line: 368, end_line: 413}
+  expected_facts:
+  - get_key() checks the explicit key or its alias in keys.json, then the stored key, then an environment variable.
+- id: LL-L02
+  source: llm
+  category: locate
+  answerable: true
+  question: Where is the llm keys set command implemented?
+  expected_locations:
+  - {path: llm/cli.py, start_line: 1598, end_line: 1624}
+  expected_facts:
+  - keys_set() writes the key into keys.json in the user directory with 0600 permissions.
+- id: LL-L03
+  source: llm
+  category: locate
+  answerable: true
+  question: Where does llm decide whether to log a prompt and its response?
+  expected_locations:
+  - {path: llm/cli.py, start_line: 1107, end_line: 1117}
+  - {path: llm/cli.py, start_line: 4299, end_line: 4300}
+  expected_facts:
+  - It logs when logging is on or --log is passed, unless --no-log is set; logging is off when a logs-off file exists.
+- id: LL-L04
+  source: llm
+  category: locate
+  answerable: true
+  question: Where are plugins loaded?
+  expected_locations:
+  - {path: llm/plugins.py, start_line: 23, end_line: 52}
+  expected_facts:
+  - load_plugins() loads setuptools entry points in the llm group, or only the packages named in LLM_LOAD_PLUGINS, plus the default plugins.
+- id: LL-L05
+  source: llm
+  category: locate
+  answerable: true
+  question: Where is the option for continuing the most recent conversation defined?
+  expected_locations:
+  - {path: llm/cli.py, start_line: 682, end_line: 695}
+  expected_facts:
+  - The prompt command has -c/--continue and --cid/--conversation options.
+- id: LL-L06
+  source: llm
+  category: locate
+  answerable: true
+  question: Where is the default model stored and read?
+  expected_locations:
+  - {path: llm/__init__.py, start_line: 487, end_line: 500}
+  - {path: llm/cli.py, start_line: 2574, end_line: 2588}
+  expected_facts:
+  - default_model.txt in the user directory; llm models default reads or writes it.
+- id: LL-E01
+  source: llm
+  category: explain
+  answerable: true
+  question: How does llm choose which API key to use when several sources are available?
+  expected_locations:
+  - {path: llm/__init__.py, start_line: 368, end_line: 405}
+  expected_facts:
+  - An explicit key or stored alias wins, then the key stored for the model, then the environment variable.
+- id: LL-E02
+  source: llm
+  category: explain
+  answerable: true
+  question: How does llm continue a previous conversation?
+  expected_locations:
+  - {path: llm/cli.py, start_line: 682, end_line: 695}
+  - {path: llm/cli.py, start_line: 1420, end_line: 1548}
+  - {path: docs/usage.md, start_line: 435, end_line: 454}
+  expected_facts:
+  - With -c or --cid it loads the conversation and its earlier responses from the logs database and sends the new prompt in it.
+- id: LL-E03
+  source: llm
+  category: explain
+  answerable: true
+  question: How does llm turn logging off and back on?
+  expected_locations:
+  - {path: llm/cli.py, start_line: 1678, end_line: 1692}
+  - {path: llm/cli.py, start_line: 4299, end_line: 4300}
+  - {path: docs/logging.md, start_line: 17, end_line: 35}
+  expected_facts:
+  - llm logs off creates a logs-off file in the user directory and llm logs on deletes it.
+- id: LL-E04
+  source: llm
+  category: explain
+  answerable: true
+  question: How does llm find the items most similar to a piece of text in an embedding collection?
+  expected_locations:
+  - {path: llm/embeddings.py, start_line: 309, end_line: 369}
+  - {path: llm/embeddings.py, start_line: 399, end_line: 418}
+  - {path: llm/__init__.py, start_line: 480, end_line: 484}
+  expected_facts:
+  - It embeds the text and ranks stored vectors by cosine similarity.
+- id: LL-E05
+  source: llm
+  category: explain
+  answerable: true
+  question: How does llm turn a model name or alias into a model?
+  expected_locations:
+  - {path: llm/__init__.py, start_line: 347, end_line: 367}
+  - {path: llm/__init__.py, start_line: 302, end_line: 311}
+  expected_facts:
+  - get_model() looks the name up in the alias map built from the registered models, using the default model when no name is given.
+- id: LL-S01
+  source: llm
+  category: structure
+  answerable: true
+  question: What are the main parts of llm, and what is each responsible for?
+  expected_locations:
+  - {path: llm/cli.py, start_line: 570, end_line: 596}
+  - {path: llm/__init__.py, start_line: 96, end_line: 115}
+  - {path: llm/hookspecs.py, start_line: 8, end_line: 34}
+  expected_facts:
+  - A click CLI, a Python API for models and keys, a plugin system with hooks, logging to SQLite and embeddings.
+- id: LL-S02
+  source: llm
+  category: structure
+  answerable: true
+  question: How do plugins add new models and commands?
+  expected_locations:
+  - {path: llm/hookspecs.py, start_line: 8, end_line: 34}
+  - {path: llm/plugins.py, start_line: 23, end_line: 52}
+  expected_facts:
+  - Plugins implement pluggy hooks such as register_models and register_commands, loaded from llm entry points.
+- id: LL-S03
+  source: llm
+  category: structure
+  answerable: true
+  question: Where does llm keep its files, such as keys, logs and the default model?
+  expected_locations:
+  - {path: llm/__init__.py, start_line: 408, end_line: 424}
+  - {path: llm/cli.py, start_line: 4249, end_line: 4250}
+  expected_facts:
+  - In the user directory, LLM_USER_PATH or the click app dir io.datasette.llm, holding keys.json and logs.db.
+- id: LL-S04
+  source: llm
+  category: structure
+  answerable: true
+  question: How are model aliases stored and changed?
+  expected_locations:
+  - {path: llm/__init__.py, start_line: 426, end_line: 470}
+  - {path: llm/cli.py, start_line: 3054, end_line: 3102}
+  expected_facts:
+  - set_alias() and remove_alias() edit aliases.json in the user directory; llm aliases set calls set_alias().
+- id: LL-D01
+  source: llm
+  category: docs
+  answerable: true
+  question: How do you install llm?
+  expected_locations:
+  - {path: docs/setup.md, start_line: 3, end_line: 21}
+  expected_facts:
+  - pip install llm, pipx install llm, uv tool install llm or brew install llm.
+- id: LL-D02
+  source: llm
+  category: docs
+  answerable: true
+  question: How do you save an OpenAI API key for llm?
+  expected_locations:
+  - {path: docs/setup.md, start_line: 105, end_line: 142}
+  expected_facts:
+  - llm keys set openai, then paste the key.
+- id: LL-D03
+  source: llm
+  category: docs
+  answerable: true
+  question: How do you set a different default model?
+  expected_locations:
+  - {path: docs/setup.md, start_line: 178, end_line: 192}
+  expected_facts:
+  - llm models default <model>.
+- id: LL-D04
+  source: llm
+  category: docs
+  answerable: true
+  question: How do you stop llm from logging prompts?
+  expected_locations:
+  - {path: docs/logging.md, start_line: 17, end_line: 35}
+  expected_facts:
+  - --no-log or -n for one prompt; llm logs off for all.
+- id: LL-D05
+  source: llm
+  category: docs
+  answerable: true
+  question: How do you add an alias for a model?
+  expected_locations:
+  - {path: docs/aliases.md, start_line: 50, end_line: 77}
+  expected_facts:
+  - llm aliases set <alias> <model-id>.
+# --- twine, second batch -------------------------------------------------------
+- id: TW-L07
+  source: twine
+  category: locate
+  answerable: true
+  question: Where is a repository URL checked before anything is uploaded?
+  expected_locations:
+  - {path: twine/utils.py, start_line: 164, end_line: 180}
+  - {path: twine/settings.py, start_line: 335, end_line: 349}
+  expected_facts:
+  - _validate_repository_url() requires an http or https scheme and a host; check_repository_url() rejects legacy PyPI.
+- id: TW-L08
+  source: twine
+  category: locate
+  answerable: true
+  question: Where are the file hashes that are sent with an upload computed?
+  expected_locations:
+  - {path: twine/package.py, start_line: 342, end_line: 391}
+  expected_facts:
+  - HashManager computes SHA-256 and, unless FIPS mode disables it, BLAKE2b-256.
+- id: TW-L09
+  source: twine
+  category: locate
+  answerable: true
+  question: Where is a package signed with gpg?
+  expected_locations:
+  - {path: twine/package.py, start_line: 296, end_line: 336}
+  expected_facts:
+  - PackageFile.sign() runs the signing program with --detach-sign -a and an optional --local-user identity.
+- id: TW-L10
+  source: twine
+  category: locate
+  answerable: true
+  question: Where does twine expand a glob pattern into the files to upload?
+  expected_locations:
+  - {path: twine/commands/__init__.py, start_line: 30, end_line: 57}
+  expected_facts:
+  - _find_dists() globs names that do not exist as files and errors when nothing matches.
+- id: TW-L11
+  source: twine
+  category: locate
+  answerable: true
+  question: Where is a redirect during upload detected?
+  expected_locations:
+  - {path: twine/commands/upload.py, start_line: 202, end_line: 210}
+  - {path: twine/exceptions.py, start_line: 25, end_line: 49}
+  expected_facts:
+  - The upload loop raises RedirectDetected when the response is a redirect.
+- id: TW-L12
+  source: twine
+  category: locate
+  answerable: true
+  question: Where is the --strict option of the check command defined?
+  expected_locations:
+  - {path: twine/commands/check.py, start_line: 168, end_line: 195}
+  expected_facts:
+  - check.main() adds --strict, which makes warnings fail the check.
+- id: TW-E06
+  source: twine
+  category: explain
+  answerable: true
+  question: How does twine find out whether a package is already on PyPI before uploading it?
+  expected_locations:
+  - {path: twine/repository.py, start_line: 163, end_line: 211}
+  expected_facts:
+  - package_is_uploaded() fetches the project's release information from PyPI and compares the file names.
+- id: TW-E07
+  source: twine
+  category: explain
+  answerable: true
+  question: Why are wheels uploaded before source distributions?
+  expected_locations:
+  - {path: twine/commands/__init__.py, start_line: 30, end_line: 39}
+  expected_facts:
+  - _group_wheel_files_first() sorts .whl files to the front of the list.
+- id: TW-E08
+  source: twine
+  category: explain
+  answerable: true
+  question: How is a package and its metadata turned into the upload request?
+  expected_locations:
+  - {path: twine/repository.py, start_line: 63, end_line: 85}
+  - {path: twine/repository.py, start_line: 94, end_line: 141}
+  expected_facts:
+  - The metadata becomes a list of form fields and the file is posted as multipart data with a progress bar.
+- id: TW-E09
+  source: twine
+  category: explain
+  answerable: true
+  question: What happens when --skip-existing is used with a repository that is not PyPI?
+  expected_locations:
+  - {path: twine/settings.py, start_line: 316, end_line: 333}
+  expected_facts:
+  - verify_feature_capability() raises UnsupportedConfiguration for any repository other than PyPI or TestPyPI.
+- id: TW-E10
+  source: twine
+  category: explain
+  answerable: true
+  question: How does twine report errors and set the exit code when a command fails?
+  expected_locations:
+  - {path: twine/__main__.py, start_line: 28, end_line: 67}
+  expected_facts:
+  - main() catches HTTP errors and TwineException, prints a red error message and returns it as the exit status.
+- id: TW-S05
+  source: twine
+  category: structure
+  answerable: true
+  question: How are the settings built from the parsed command-line arguments?
+  expected_locations:
+  - {path: twine/settings.py, start_line: 283, end_line: 315}
+  - {path: twine/settings.py, start_line: 45, end_line: 133}
+  expected_facts:
+  - Settings.from_argparse() passes the parsed options to Settings, which resolves the repository, signing and certificates.
+- id: TW-S06
+  source: twine
+  category: structure
+  answerable: true
+  question: How are custom CA certificates and client certificates passed to the HTTP session?
+  expected_locations:
+  - {path: twine/settings.py, start_line: 310, end_line: 315}
+  - {path: twine/repository.py, start_line: 86, end_line: 93}
+  expected_facts:
+  - Settings resolves cacert and client_cert, and Repository sets session.verify and session.cert.
+- id: TW-S07
+  source: twine
+  category: structure
+  answerable: true
+  question: What errors does twine define, and what is each used for?
+  expected_locations:
+  - {path: twine/exceptions.py, start_line: 19, end_line: 172}
+  expected_facts:
+  - All derive from TwineException, e.g. RedirectDetected, InvalidDistribution, NonInteractive and TrustedPublishingFailure.
+- id: TW-S08
+  source: twine
+  category: structure
+  answerable: true
+  question: How is colored terminal output set up for twine?
+  expected_locations:
+  - {path: twine/cli.py, start_line: 29, end_line: 71}
+  expected_facts:
+  - configure_output() reconfigures the global rich console and logging, honouring --no-color.
+- id: TW-D06
+  source: twine
+  category: docs
+  answerable: true
+  question: Why should you use twine instead of python setup.py upload?
+  expected_locations:
+  - {path: docs/index.rst, start_line: 25, end_line: 48}
+  expected_facts:
+  - Verified HTTPS, uploading files that were built and tested beforehand, and pre-signed files.
+- id: TW-D07
+  source: twine
+  category: docs
+  answerable: true
+  question: How do you upload files that you signed with gpg yourself?
+  expected_locations:
+  - {path: docs/index.rst, start_line: 44, end_line: 48}
+  expected_facts:
+  - Pass the .asc file next to the distribution in the twine upload command.
+- id: TW-D08
+  source: twine
+  category: docs
+  answerable: true
+  question: How do you turn off keyring for twine?
+  expected_locations:
+  - {path: docs/index.rst, start_line: 199, end_line: 212}
+  expected_facts:
+  - keyring --disable
+- id: TW-D09
+  source: twine
+  category: docs
+  answerable: true
+  question: What does the twine check command do?
+  expected_locations:
+  - {path: docs/index.rst, start_line: 118, end_line: 125}
+  expected_facts:
+  - It checks whether the long description will render correctly on PyPI.
+- id: TW-D10
+  source: twine
+  category: docs
+  answerable: true
+  question: How do you paste a password into twine on Windows?
+  expected_locations:
+  - {path: docs/index.rst, start_line: 91, end_line: 103}
+  expected_facts:
+  - Use Edit > Paste from the window menu or enable Ctrl+Shift+C/V; Ctrl-V does not work with getpass.
+# --- llm, second batch ---------------------------------------------------------
+- id: LL-L07
+  source: llm
+  category: locate
+  answerable: true
+  question: Where is a template applied to a prompt?
+  expected_locations:
+  - {path: llm/cli.py, start_line: 440, end_line: 457}
+  expected_facts:
+  - _apply_template() evaluates the template with the prompt and parameters and returns the prompt and system text.
+- id: LL-L08
+  source: llm
+  category: locate
+  answerable: true
+  question: Where is an attachment resolved from a file path or a URL?
+  expected_locations:
+  - {path: llm/cli.py, start_line: 353, end_line: 403}
+  expected_facts:
+  - resolve_attachment() handles "-" for stdin, URLs and local paths and works out the mimetype.
+- id: LL-L09
+  source: llm
+  category: locate
+  answerable: true
+  question: Where is the interactive chat command implemented?
+  expected_locations:
+  - {path: llm/cli.py, start_line: 1191, end_line: 1419}
+  expected_facts:
+  - The chat command loads the model and conversation and runs a read-prompt loop.
+- id: LL-L10
+  source: llm
+  category: locate
+  answerable: true
+  question: Where is a fenced code block extracted from a response?
+  expected_locations:
+  - {path: llm/utils.py, start_line: 220, end_line: 257}
+  expected_facts:
+  - extract_fenced_code_block() finds the first or last fenced block with a regular expression.
+- id: LL-L11
+  source: llm
+  category: locate
+  answerable: true
+  question: Where is the short schema syntax turned into a JSON schema?
+  expected_locations:
+  - {path: llm/utils.py, start_line: 398, end_line: 479}
+  expected_facts:
+  - 'schema_dsl() parses "name type: description" fields into a JSON schema.'
+- id: LL-L12
+  source: llm
+  category: locate
+  answerable: true
+  question: Where are the options of the llm logs list command defined?
+  expected_locations:
+  - {path: llm/cli.py, start_line: 1787, end_line: 1900}
+  expected_facts:
+  - The logs list command declares filters such as -n, -m, -q, --cid and -s/--short.
+- id: LL-E06
+  source: llm
+  category: explain
+  answerable: true
+  question: How is a prompt and its response saved to the logs database?
+  expected_locations:
+  - {path: llm/models.py, start_line: 1699, end_line: 1825}
+  expected_facts:
+  - log_to_db() records the thread, turn, messages, parts, fragments, attachments and tools in content-addressed tables.
+- id: LL-E07
+  source: llm
+  category: explain
+  answerable: true
+  question: How are fragments resolved from files, URLs or aliases?
+  expected_locations:
+  - {path: llm/cli.py, start_line: 243, end_line: 315}
+  expected_facts:
+  - resolve_fragments() tries plugin loaders, stored aliases or hashes, URLs and local files.
+- id: LL-E08
+  source: llm
+  category: explain
+  answerable: true
+  question: How does llm work out the type of an attached file?
+  expected_locations:
+  - {path: llm/utils.py, start_line: 36, end_line: 52}
+  - {path: llm/cli.py, start_line: 353, end_line: 403}
+  expected_facts:
+  - It detects the mimetype from the content or path with puremagic.
+- id: LL-E09
+  source: llm
+  category: explain
+  answerable: true
+  question: How can you see the raw HTTP requests and responses that llm sends to OpenAI?
+  expected_locations:
+  - {path: llm/default_plugins/openai_models.py, start_line: 1612, end_line: 1616}
+  - {path: llm/utils.py, start_line: 97, end_line: 193}
+  expected_facts:
+  - Setting LLM_OPENAI_SHOW_RESPONSES makes the OpenAI client use a logging HTTP client that prints requests and responses.
+- id: LL-E10
+  source: llm
+  category: explain
+  answerable: true
+  question: How does llm embed many items at once?
+  expected_locations:
+  - {path: llm/embeddings.py, start_line: 194, end_line: 308}
+  expected_facts:
+  - embed_multi() batches the items, skips unchanged content by hash and stores the vectors in the collection.
+- id: LL-S05
+  source: llm
+  category: structure
+  answerable: true
+  question: How are the models from all plugins collected together with their aliases?
+  expected_locations:
+  - {path: llm/__init__.py, start_line: 116, end_line: 138}
+  - {path: llm/hookspecs.py, start_line: 13, end_line: 16}
+  expected_facts:
+  - get_models_with_aliases() calls every plugin's register_models hook and adds aliases from aliases.json.
+- id: LL-S06
+  source: llm
+  category: structure
+  answerable: true
+  question: How is the logs database schema created and upgraded?
+  expected_locations:
+  - {path: llm/migrations.py, start_line: 1, end_line: 60}
+  expected_facts:
+  - Functions marked with @migration run in order once each, recorded in the _llm_migrations table.
+- id: LL-S07
+  source: llm
+  category: structure
+  answerable: true
+  question: How does the built-in OpenAI plugin register its models?
+  expected_locations:
+  - {path: llm/default_plugins/openai_models.py, start_line: 143, end_line: 474}
+  expected_facts:
+  - Its register_models hook registers Chat and Completion models such as gpt-4o with their aliases.
+- id: LL-S08
+  source: llm
+  category: structure
+  answerable: true
+  question: How are the tools from plugins collected?
+  expected_locations:
+  - {path: llm/__init__.py, start_line: 168, end_line: 238}
+  - {path: llm/hookspecs.py, start_line: 33, end_line: 34}
+  expected_facts:
+  - get_tools() calls each plugin's register_tools hook and records which plugin each tool came from.
+- id: LL-D06
+  source: llm
+  category: docs
+  answerable: true
+  question: How do you save a prompt as a reusable template?
+  expected_locations:
+  - {path: docs/templates.md, start_line: 10, end_line: 64}
+  expected_facts:
+  - Run the prompt with --save <name>, then use it with -t <name>.
+- id: LL-D07
+  source: llm
+  category: docs
+  answerable: true
+  question: How do you send an image along with a prompt?
+  expected_locations:
+  - {path: docs/usage.md, start_line: 66, end_line: 88}
+  expected_facts:
+  - Pass the file or URL with -a/--attachment.
+- id: LL-D08
+  source: llm
+  category: docs
+  answerable: true
+  question: How do you give the model a system prompt?
+  expected_locations:
+  - {path: docs/usage.md, start_line: 89, end_line: 122}
+  expected_facts:
+  - Use -s/--system with the instructions.
+- id: LL-D09
+  source: llm
+  category: docs
+  answerable: true
+  question: How do you get only the code from a response?
+  expected_locations:
+  - {path: docs/usage.md, start_line: 267, end_line: 285}
+  expected_facts:
+  - The -x/--extract option returns the first fenced code block.
+- id: LL-D10
+  source: llm
+  category: docs
+  answerable: true
+  question: How can you browse your logs in Datasette?
+  expected_locations:
+  - {path: docs/logging.md, start_line: 271, end_line: 280}
+  expected_facts:
+  - Install Datasette and open the database with datasette "$(llm logs path)".
+# --- theHarvester ------------------------------------------------------------
+- id: HV-L01
+  source: theharvester
+  category: locate
+  answerable: true
+  question: Where are the command-line options defined?
+  expected_locations:
+  - {path: theHarvester/__main__.py, start_line: 154, end_line: 389}
+  expected_facts:
+  - build_parser() defines the options, such as -d/--domain, -b/--source, -l/--limit and -f/--filename.
+- id: HV-L02
+  source: theharvester
+  category: locate
+  answerable: true
+  question: Where is the output file name cleaned before the reports are written?
+  expected_locations:
+  - {path: theHarvester/__main__.py, start_line: 140, end_line: 151}
+  - {path: theHarvester/__main__.py, start_line: 1424, end_line: 1434}
+  expected_facts:
+  - sanitize_filename() keeps only letters, digits, dots, dashes and underscores and prefixes reserved Windows names.
+- id: HV-L03
+  source: theharvester
+  category: locate
+  answerable: true
+  question: Where is the DNS brute force implemented?
+  expected_locations:
+  - {path: theHarvester/discovery/dnssearch.py, start_line: 25, end_line: 64}
+  - {path: theHarvester/__main__.py, start_line: 865, end_line: 954}
+  expected_facts:
+  - DnsForce prefixes every word of data/wordlists/dns-names.txt to the domain and resolves the names with the DNS checker.
+- id: HV-L04
+  source: theharvester
+  category: locate
+  answerable: true
+  question: Where are the API keys loaded from the configuration file?
+  expected_locations:
+  - {path: theHarvester/lib/core.py, start_line: 266, end_line: 320}
+  expected_facts:
+  - Core.api_keys() reads api-keys.yaml through _read_config() and returns the apikeys section.
+- id: HV-L05
+  source: theharvester
+  category: locate
+  answerable: true
+  question: Where is the list of discovery sources and the kind of results each returns defined?
+  expected_locations:
+  - {path: theHarvester/lib/source_catalog.py, start_line: 89, end_line: 226}
+  expected_facts:
+  - SOURCE_SPECS is built from _spec() entries that give each source its result routes and activity class.
+- id: HV-L06
+  source: theharvester
+  category: locate
+  answerable: true
+  question: Where is text escaped before it goes into the XML report?
+  expected_locations:
+  - {path: theHarvester/lib/legacy_reports.py, start_line: 17, end_line: 25}
+  expected_facts:
+  - sanitize_for_xml() escapes &, <, >, quotes and apostrophes and drops characters that are illegal in XML.
+- id: HV-L07
+  source: theharvester
+  category: locate
+  answerable: true
+  question: Where are the JSON, XML and JSONL report files written?
+  expected_locations:
+  - {path: theHarvester/__main__.py, start_line: 2294, end_line: 2361}
+  expected_facts:
+  - At the end of start(), with -f NAME, it writes NAME.xml, NAME.json and NAME.jsonl.
+- id: HV-L08
+  source: theharvester
+  category: locate
+  answerable: true
+  question: Where is the API key of the REST API checked?
+  expected_locations:
+  - {path: theHarvester/lib/api/auth.py, start_line: 15, end_line: 61}
+  expected_facts:
+  - get_api_key() compares the X-API-Key header or the browser session cookie with THEHARVESTER_API_KEY.
+- id: HV-L09
+  source: theharvester
+  category: locate
+  answerable: true
+  question: Where are the DNS resolver addresses validated?
+  expected_locations:
+  - {path: theHarvester/lib/resolver_selection.py, start_line: 7, end_line: 27}
+  expected_facts:
+  - normalize_resolver_addresses() accepts only IP addresses, removes duplicates and requires at least one; the defaults are 1.1.1.1, 8.8.8.8 and 9.9.9.9.
+- id: HV-L10
+  source: theharvester
+  category: locate
+  answerable: true
+  question: Where is the file name of a screenshot chosen?
+  expected_locations:
+  - {path: theHarvester/screenshot/screenshot.py, start_line: 276, end_line: 283}
+  expected_facts:
+  - screenshot_path() names the file after the hostname and port, e.g. host_8443.png, inside the output directory.
+- id: HV-L11
+  source: theharvester
+  category: locate
+  answerable: true
+  question: Where is crt.sh queried for subdomains?
+  expected_locations:
+  - {path: theHarvester/discovery/crtsh.py, start_line: 10, end_line: 68}
+  expected_facts:
+  - SearchCrtsh requests crt.sh with output=json and collects the name_value entries without wildcards.
+- id: HV-L12
+  source: theharvester
+  category: locate
+  answerable: true
+  question: Where is a hostname checked to be inside the target domain?
+  expected_locations:
+  - {path: theHarvester/lib/hostnames.py, start_line: 4, end_line: 42}
+  expected_facts:
+  - normalize_scoped_hostname() normalizes the name and keeps it only if it equals the target or ends with .target.
+- id: HV-E01
+  source: theharvester
+  category: explain
+  answerable: true
+  question: How does -b decide which sources to run when it is given "all" or a result type such as emails?
+  expected_locations:
+  - {path: theHarvester/lib/source_catalog.py, start_line: 247, end_line: 260}
+  expected_facts:
+  - resolve_sources() maps "all" to every passive source and a capability to every source that has it; source names match case-insensitively.
+- id: HV-E02
+  source: theharvester
+  category: explain
+  answerable: true
+  question: How are several sources run at the same time?
+  expected_locations:
+  - {path: theHarvester/lib/source_runner.py, start_line: 467, end_line: 544}
+  expected_facts:
+  - run_source_jobs() starts up to --source-workers workers in a TaskGroup and returns the outcomes in input order.
+- id: HV-E03
+  source: theharvester
+  category: explain
+  answerable: true
+  question: What happens when --proxies is used but no proxy is configured?
+  expected_locations:
+  - {path: theHarvester/__main__.py, start_line: 1412, end_line: 1414}
+  - {path: theHarvester/lib/core.py, start_line: 601, end_line: 614}
+  expected_facts:
+  - The run fails with ProxyUnavailableError('proxy-unavailable') instead of falling back to direct requests.
+- id: HV-E04
+  source: theharvester
+  category: explain
+  answerable: true
+  question: How does the crt.sh source handle errors and rate limits?
+  expected_locations:
+  - {path: theHarvester/discovery/crtsh.py, start_line: 18, end_line: 64}
+  expected_facts:
+  - It tries 3 times with a 2-second pause, reports rate-limited on HTTP 429 and stops after 60 seconds.
+- id: HV-E05
+  source: theharvester
+  category: explain
+  answerable: true
+  question: How are discovered hostnames resolved to IP addresses?
+  expected_locations:
+  - {path: theHarvester/lib/hostchecker.py, start_line: 116, end_line: 150}
+  expected_facts:
+  - Checker.resolve_host() queries A, AAAA and CNAME records at once and keeps the host only if it has an address or a CNAME.
+- id: HV-E06
+  source: theharvester
+  category: explain
+  answerable: true
+  question: How does the API path scan decide how long to wait before a retry?
+  expected_locations:
+  - {path: theHarvester/discovery/api_endpoints.py, start_line: 547, end_line: 564}
+  expected_facts:
+  - It uses Retry-After as seconds or a date, otherwise exponential backoff, adds random jitter and caps the delay.
+- id: HV-E07
+  source: theharvester
+  category: explain
+  answerable: true
+  question: Why can't --no-hosts be combined with options such as --dns-brute or --take-over?
+  expected_locations:
+  - {path: theHarvester/lib/source_catalog.py, start_line: 31, end_line: 58}
+  - {path: theHarvester/__main__.py, start_line: 1377, end_line: 1393}
+  expected_facts:
+  - Those actions need hostnames, so hostname_collection_conflicts() lists them and start() raises a ValueError.
+- id: HV-E08
+  source: theharvester
+  category: explain
+  answerable: true
+  question: How does the reverse DNS lookup choose which addresses to query?
+  expected_locations:
+  - {path: theHarvester/__main__.py, start_line: 1052, end_line: 1130}
+  - {path: theHarvester/discovery/dnssearch.py, start_line: 67, end_line: 93}
+  expected_facts:
+  - It takes the /24 network around each discovered IPv4 address, deduplicates the ranges and reverse-resolves every address in them.
+- id: HV-E09
+  source: theharvester
+  category: explain
+  answerable: true
+  question: What happens on the first run when there is no api-keys.yaml yet?
+  expected_locations:
+  - {path: theHarvester/lib/core.py, start_line: 266, end_line: 302}
+  expected_facts:
+  - _read_config() copies the bundled default into ~/.theHarvester with mode 0600 and reads it.
+- id: HV-E10
+  source: theharvester
+  category: explain
+  answerable: true
+  question: How does the HarvestView browser log in to the API without seeing the key?
+  expected_locations:
+  - {path: theHarvester/lib/api/auth.py, start_line: 28, end_line: 61}
+  expected_facts:
+  - The cookie holds an HMAC-SHA256 of the key; state-changing cookie requests must also come from the same origin.
+- id: HV-S01
+  source: theharvester
+  category: structure
+  answerable: true
+  question: How is a source name turned into the object that searches that source?
+  expected_locations:
+  - {path: theHarvester/lib/source_runner.py, start_line: 129, end_line: 198}
+  - {path: theHarvester/lib/source_runner.py, start_line: 246, end_line: 249}
+  expected_facts:
+  - create_source() looks up the canonical name in SOURCE_FACTORIES, which maps each source to a lambda that builds its search class.
+- id: HV-S02
+  source: theharvester
+  category: structure
+  answerable: true
+  question: How are sources and actions grouped by the network activity they cause?
+  expected_locations:
+  - {path: theHarvester/lib/source_catalog.py, start_line: 9, end_line: 25}
+  expected_facts:
+  - ActivityClass has P0 passive, P1 DNS and P2 direct; ACTION_ACTIVITIES assigns each action a class.
+- id: HV-S03
+  source: theharvester
+  category: structure
+  answerable: true
+  question: How does a single source run produce its recorded outcome?
+  expected_locations:
+  - {path: theHarvester/lib/source_runner.py, start_line: 319, end_line: 466}
+  expected_facts:
+  - run_source() creates the adapter inside a proxy scope, awaits process(), and turns the report and results into a SourceOutcome.
+- id: HV-S04
+  source: theharvester
+  category: structure
+  answerable: true
+  question: How are completed runs stored in the local database?
+  expected_locations:
+  - {path: theHarvester/lib/database.py, start_line: 785, end_line: 921}
+  - {path: theHarvester/lib/database.py, start_line: 87, end_line: 87}
+  expected_facts:
+  - ResultStore.save_run() writes the run, executions, results and their origins to ~/.local/share/theHarvester/stash.sqlite.
+- id: HV-S05
+  source: theharvester
+  category: structure
+  answerable: true
+  question: How does one source keep the same proxy for all of its requests?
+  expected_locations:
+  - {path: theHarvester/lib/core.py, start_line: 601, end_line: 646}
+  expected_facts:
+  - proxy_scope() picks a random proxy once and stores it in a context variable that _resolve_proxy() reuses.
+- id: HV-S06
+  source: theharvester
+  category: structure
+  answerable: true
+  question: What happens when the program starts, and how are fatal errors reported?
+  expected_locations:
+  - {path: theHarvester/__main__.py, start_line: 2387, end_line: 2396}
+  expected_facts:
+  - entry_point() sets up logging, prints the banner and runs start(); Ctrl+C prints a message and other errors exit with status 1.
+- id: HV-S07
+  source: theharvester
+  category: structure
+  answerable: true
+  question: How are screenshots of discovered hosts taken?
+  expected_locations:
+  - {path: theHarvester/__main__.py, start_line: 530, end_line: 680}
+  - {path: theHarvester/screenshot/screenshot.py, start_line: 95, end_line: 270}
+  expected_facts:
+  - run_screenshots() finds reachable targets with aiohttp, then ScreenShotter captures them with a Playwright Chromium browser.
+- id: HV-S08
+  source: theharvester
+  category: structure
+  answerable: true
+  question: How does the subdomain takeover check work?
+  expected_locations:
+  - {path: theHarvester/discovery/takeover.py, start_line: 261, end_line: 631}
+  - {path: theHarvester/__main__.py, start_line: 957, end_line: 1051}
+  expected_facts:
+  - TakeoverScanner resolves each host, matches DNS and HTTP responses against provider rules with wildcard controls, and reports indicators, not confirmed takeovers.
+- id: HV-D01
+  source: theharvester
+  category: docs
+  answerable: true
+  question: Where does theHarvester look for api-keys.yaml?
+  expected_locations:
+  - {path: docs/wiki/Configuration-and-API-Keys.md, start_line: 1, end_line: 9}
+  expected_facts:
+  - In ~/.theHarvester/, then /etc/theHarvester/, then /usr/local/etc/theHarvester/; the first match wins.
+- id: HV-D02
+  source: theharvester
+  category: docs
+  answerable: true
+  question: How do you send requests through a proxy?
+  expected_locations:
+  - {path: docs/wiki/Configuration-and-API-Keys.md, start_line: 63, end_line: 87}
+  expected_facts:
+  - List host:port entries under http or socks5 in proxies.yaml and run with -p.
+- id: HV-D03
+  source: theharvester
+  category: docs
+  answerable: true
+  question: How do you save the results to a file?
+  expected_locations:
+  - {path: docs/wiki/Quick-Start.md, start_line: 23, end_line: 31}
+  expected_facts:
+  - Pass -f NAME; it writes NAME.jsonl plus NAME.json and NAME.xml.
+- id: HV-D04
+  source: theharvester
+  category: docs
+  answerable: true
+  question: How do you start the REST API service?
+  expected_locations:
+  - {path: docs/wiki/Rest-API.md, start_line: 7, end_line: 25}
+  expected_facts:
+  - Export THEHARVESTER_API_KEY and run uv run harvestview; it listens on 127.0.0.1:5000.
+- id: HV-D05
+  source: theharvester
+  category: docs
+  answerable: true
+  question: What do 401 and 503 errors from the REST API mean?
+  expected_locations:
+  - {path: docs/wiki/Troubleshooting.md, start_line: 82, end_line: 95}
+  expected_facts:
+  - 401 means the X-API-Key or session does not match; 503 means THEHARVESTER_API_KEY was not set before startup.
+- id: HV-D06
+  source: theharvester
+  category: docs
+  answerable: true
+  question: Where are the results stored between runs?
+  expected_locations:
+  - {path: docs/wiki/Results-and-Local-Data.md, start_line: 114, end_line: 133}
+  expected_facts:
+  - In the SQLite database ~/.local/share/theHarvester/stash.sqlite.
+- id: HV-D07
+  source: theharvester
+  category: docs
+  answerable: true
+  question: How do you add a new discovery source?
+  expected_locations:
+  - {path: docs/wiki/How-to-add-a-new-module.md, start_line: 53, end_line: 68}
+  expected_facts:
+  - Add a catalog entry in source_catalog.py and a factory in source_runner.py; for a key, add it to api-keys.yaml and Core._API_KEY_FIELDS.
+- id: HV-D08
+  source: theharvester
+  category: docs
+  answerable: true
+  question: What do you need to install before taking screenshots?
+  expected_locations:
+  - {path: docs/wiki/Troubleshooting.md, start_line: 72, end_line: 80}
+  expected_facts:
+  - The Playwright Chromium browser, with uv run playwright install chromium.
+- id: HV-D09
+  source: theharvester
+  category: docs
+  answerable: true
+  question: What do the activity classes P0, P1 and P2 mean?
+  expected_locations:
+  - {path: README.md, start_line: 92, end_line: 104}
+  expected_facts:
+  - P0 queries third-party providers, P1 sends DNS queries, P2 contacts the target directly.
+- id: HV-D10
+  source: theharvester
+  category: docs
+  answerable: true
+  question: How do you run theHarvester with Docker Compose?
+  expected_locations:
+  - {path: README.md, start_line: 174, end_line: 187}
+  expected_facts:
+  - Write an API key to .secrets/operator-api-key and run docker compose up --build -d.
 judge_claims:
 - id: claim-01
   claim: main creates an ArgumentParser

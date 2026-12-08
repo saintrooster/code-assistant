@@ -345,8 +345,8 @@ One execution of the offline evaluation command.
 | `eval_set_version` | Version of the golden set file. |
 | `app_version` | Code revision. |
 | `config` | Snapshot of the prompt version, models, chunk size, retrieval sizes, and gate threshold. |
-| `summary` | Aggregate metrics, as defined in [evaluation.md](evaluation.md). |
-| `passed` | Whether the release gate thresholds were met. |
+| `summary` | Aggregate metrics, as defined in [evaluation.md](evaluation.md). A run from a series also holds `series`: its id, the ids of its runs, and the series mean with the unstable cases. |
+| `passed` | Whether the release gate thresholds were met; for a series, by its mean. |
 | `started_at`, `finished_at` | Timing. |
 
 ## Evaluation
