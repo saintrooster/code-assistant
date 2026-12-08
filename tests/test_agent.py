@@ -117,7 +117,7 @@ def test_sufficient_first_call_answers_from_kept_snippet(db) -> None:
     assert "find_symbol(" in llm.prompts[0]  # allowed tools are listed
     assert "<<<SOURCE S1" in llm.prompts[1]
     query = db.get(Query, final.query_id)
-    assert query.prompt_version == "4+agent-2"
+    assert query.prompt_version == "3+agent-2"
     assert query.answer_mode == "agentic"
     assert query.input_tokens == sum(count_tokens(p) for p in llm.prompts)
     nodes = [step["node"] for step in query.agent_steps]

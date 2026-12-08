@@ -78,7 +78,7 @@ def test_answered_query_stores_citation_and_usage(db) -> None:
     assert llm.max_output_tokens == 1500
     query = db.get(Query, final.query_id)
     assert query.status == "answered"
-    assert query.prompt_version == "4"
+    assert query.prompt_version == "3"
     assert query.llm_model == "fake-llm"
     assert query.embedding_model == "fake-embedder"
     assert query.input_tokens is not None
