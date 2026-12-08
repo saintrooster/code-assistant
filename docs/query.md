@@ -146,13 +146,14 @@ The prompt has four parts with different trust levels. The history part is omitt
 
 The model has no tools and no network access. The default answer model is `gpt-6-luna` (`llm_model`). `LLM_API_KEY` and `LLM_BASE_URL` select an OpenAI-compatible chat endpoint. Output is capped at 1,500 tokens. The request sets `reasoning_effort` to `none`, so those tokens are the answer text.
 
-The prompt template version is `1` (`PROMPT_VERSION`), stored on the query. Sections appear in this order: trusted rules, `<<<MAP>>>`, spans `<<<SOURCE S1 ...>>>`, `<<<HISTORY>>>` when this chat already has answers, then `<<<QUESTION>>>`. A `<<<` inside a chunk, a history turn, or the question is escaped to `<\<\<`, so that text cannot close its own block.
+The prompt template version is `4` (`PROMPT_VERSION`), stored on the query. Sections appear in this order: trusted rules, `<<<MAP>>>`, spans `<<<SOURCE S1 ...>>>`, `<<<HISTORY>>>` when this chat already has answers, then `<<<QUESTION>>>`. A `<<<` inside a chunk, a history turn, or the question is escaped to `<\<\<`, so that text cannot close its own block.
 
 The model must:
 
 - attach a marker to each factual claim about the source: `[S3]` for a whole span, or `[S3:120-131]` for lines inside it;
 - use general programming knowledge only to phrase explanations, never to add structure, APIs, or behavior that the spans don't show;
-- begin with `INSUFFICIENT_EVIDENCE` when the sources don't support an answer, then say what is missing.
+- answer the part of the question the sources support and say what they do not show;
+- begin with `INSUFFICIENT_EVIDENCE` only when the sources contain nothing that answers the question, then say what is missing. Version 3 told the model to abstain whenever the sources were "not enough", and it abstained on questions it could answer in part (Sherlock S02, I05).
 
 ## Citation validation
 
