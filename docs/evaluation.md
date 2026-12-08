@@ -126,6 +126,8 @@ Golden questions go through the same API code path as users, with `origin = eval
 
 A run must also not regress any category by more than 5 points against the last passing run.
 
+`python -m app.eval run` runs the golden set three times (`--repeat N` changes this) and applies the gate to the mean of the series. The answer model flips a few cases between identical runs: across three runs on Sherlock, citation support moved between 90.2% and 91.9%, and four answerable cases switched between answering and abstaining. Retrieval metrics do not move between runs. A series is compared with the mean of the last passing series, or with the last passing run when that run was not part of a series. The report lists each run's citation support, citation hit rate and false abstentions, the change from the previous series, and every case that failed in some runs (`flaky L10 2/3 generation`) or in all of them (`fail L18 0/3 packing`). Every run of a series stores the series mean and the gate result in its summary. The site's **Run evaluation** button still runs the set once.
+
 The gate runs whenever any of these change: the prompt version, the answer or embedding model, chunking rules, retrieval sizes, fusion weights, or the evidence-gate threshold.
 
 ## Viewing a run

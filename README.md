@@ -166,11 +166,11 @@ docker compose exec -T postgres createdb -U pr1 pr1_eval
 $env:DATABASE_URL = "postgresql+psycopg://pr1:pr1@localhost:5433/pr1_eval"
 python -m alembic upgrade head
 python -m app.eval prepare
-python -m app.eval run              # end-to-end: 80 questions, ~5.5 min, ~$0.05
+python -m app.eval run              # end-to-end: 3 runs of 80 questions, ~16 min, ~$0.15
 python -m app.retrieval_bench       # retrieval only: reuses the index, no LLM calls
 ```
 
-`prepare` fetches the pinned public snapshot on first use and verifies its revision and labelled lines. `eval run` uses the configured providers and writes a new result; a completed run exits with code 1 when a quality threshold fails. `retrieval_bench` embeds the 80 questions once (cached under `.cache/`), downloads the cross-encoders on first use and writes [docs/evaluation-runs/retrieval-comparison.md](docs/evaluation-runs/retrieval-comparison.md); `--rerankers minilm` skips the slow models. In the site’s **Evaluation** tab, **Run evaluation** runs the same set for the signed-in user’s ready Sherlock source at the pinned revision. [Golden set](app/golden.yaml)
+`prepare` fetches the pinned public snapshot on first use and verifies its revision and labelled lines. `eval run` uses the configured providers and writes a new result; the gate reads the mean of three identical runs, since a single run moves by 1–2 points, and a completed series exits with code 1 when a quality threshold fails (`--repeat 1` for a quick single run). `retrieval_bench` embeds the 80 questions once (cached under `.cache/`), downloads the cross-encoders on first use and writes [docs/evaluation-runs/retrieval-comparison.md](docs/evaluation-runs/retrieval-comparison.md); `--rerankers minilm` skips the slow models. In the site’s **Evaluation** tab, **Run evaluation** runs the same set for the signed-in user’s ready Sherlock source at the pinned revision. [Golden set](app/golden.yaml)
 
 The images in this README are rebuilt with `python scripts/readme_assets.py chart` and, against a local site, `python scripts/readme_assets.py screens --user <id>` (needs Playwright); `demo --user <id>` records the GIF (asks the model once, needs ffmpeg).
 

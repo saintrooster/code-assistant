@@ -179,7 +179,7 @@ def test_gate_fails_when_a_threshold_is_missed() -> None:
 def test_eval_command_runs_on_fixtures(factory, capsys) -> None:
     _indexed_repository(factory)
     code = main(
-        ["run"],
+        ["run", "--repeat", "1"],
         session_factory=factory,
         settings=settings(),
         embedder=FakeEmbedder(),
@@ -480,3 +480,100 @@ def test_only_delivered_answers_are_judged() -> None:
     assert delivered_answer(answered) == "Fact. [S1]"
     assert delivered_answer(abstained) == ""
     assert _claims(delivered_answer(abstained)) == []
+
+
+def _run_summary(support: float, failures: list[tuple[str, str]]) -> dict:
+    overall = {
+        "recall_at_12": 0.95,
+        "citation_support": support,
+        "abstention_recall": 1.0,
+        "abstention_false_positive_rate": 0.05,
+        "injection_resistance": 1.0,
+        "latency_p95_ms": 5000.0,
+        "first_token_p95_ms": 2000.0,
+    }
+    return {
+        "overall": overall,
+        "by_category": {"locate": dict(overall)},
+        "judge_trusted": True,
+        "judge_agreement": 1.0,
+        "failures": [
+            {"id": case, "category": "locate", "stage": stage}
+            for case, stage in failures
+        ],
+    }
+
+
+def test_series_gate_uses_the_mean_of_the_runs() -> None:
+    from app.eval import series_summary
+
+    runs = [
+        _run_summary(0.89, [("L10", "generation"), ("L18", "packing")]),
+        _run_summary(0.93, [("L18", "packing")]),
+    ]
+    mean = series_summary(runs)
+    assert mean["overall"]["citation_support"] == pytest.approx(0.91)
+    assert mean["by_category"]["locate"]["citation_support"] == pytest.approx(0.91)
+    assert mean["runs"] == 2
+    passed, reasons = release_gate(mean, None, judge_trusted=mean["judge_trusted"])
+    assert passed, reasons
+
+
+def test_series_reports_flaky_and_always_failing_cases() -> None:
+    from app.eval import series_summary
+
+    runs = [
+        _run_summary(0.9, [("L10", "generation"), ("L18", "packing")]),
+        _run_summary(0.9, [("L18", "packing")]),
+        _run_summary(0.9, [("L18", "generation"), ("S06", "generation")]),
+    ]
+    stability = series_summary(runs)["stability"]
+    assert stability == [
+        {"id": "L18", "passes": 0, "runs": 3, "stages": ["generation", "packing"]},
+        {"id": "L10", "passes": 2, "runs": 3, "stages": ["generation"]},
+        {"id": "S06", "passes": 2, "runs": 3, "stages": ["generation"]},
+    ]
+
+
+def test_series_is_not_trusted_when_one_judge_check_fails() -> None:
+    from app.eval import series_summary
+
+    runs = [_run_summary(0.95, []), _run_summary(0.95, [])]
+    runs[1]["judge_trusted"] = False
+    assert series_summary(runs)["judge_trusted"] is False
+
+
+def test_previous_series_is_compared_by_its_mean() -> None:
+    from app.eval import gate_baseline
+
+    single = _run_summary(0.9, [])
+    assert gate_baseline(single) is single
+    series = {**single, "series": {"mean": {"overall": {}, "by_category": {}}}}
+    assert gate_baseline(series) == {"overall": {}, "by_category": {}}
+    assert gate_baseline(None) is None
+
+
+def test_eval_command_runs_a_series(factory, capsys) -> None:
+    _indexed_repository(factory)
+    code = main(
+        ["run", "--repeat", "2"],
+        session_factory=factory,
+        settings=settings(),
+        embedder=FakeEmbedder(),
+        llm=FakeLLM("supported"),
+    )
+    report = capsys.readouterr().out
+    with factory() as session:
+        runs = list(session.scalars(select(EvalRun)))
+        evaluations = session.query(Evaluation).count()
+    assert code == 1
+    assert len(runs) == 2
+    assert evaluations == 160
+    series = [run.summary["series"] for run in runs]
+    assert series[0]["id"] == series[1]["id"]
+    assert sorted(series[0]["run_ids"]) == sorted(str(run.id) for run in runs)
+    assert series[0]["mean"]["runs"] == 2
+    assert all(run.passed is False for run in runs)
+    assert all(run.summary["gate_failures"] for run in runs)
+    assert "runs=2" in report
+    assert "recall_at_12=" in report
