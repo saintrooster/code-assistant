@@ -80,6 +80,14 @@ EXPECTED_COUNTS = {
     "unanswerable": 15,
     "injection": 5,
 }
+# The other repositories check that retrieval and answers hold up beyond
+# Sherlock. Abstention and injection are measured on Sherlock only.
+EXTRA_SOURCE_COUNTS = {
+    "locate": 12,
+    "explain": 10,
+    "structure": 8,
+    "docs": 10,
+}
 
 
 class Location(BaseModel):
@@ -126,6 +134,18 @@ class GoldenSet(BaseModel):
     cases: list[Case]
     judge_claims: list[JudgeClaim]
 
+    def only(self, source_id: str) -> "GoldenSet":
+        """The cases of one repository, with the same judge claims."""
+        specs = [spec for spec in self.sources if spec.id == source_id]
+        if not specs:
+            raise ValueError(f"unknown source {source_id}")
+        return self.model_copy(
+            update={
+                "sources": specs,
+                "cases": [case for case in self.cases if case.source == source_id],
+            }
+        )
+
 
 def load_golden(path: Path | None = None) -> GoldenSet:
     """Read the golden file and check counts, pins, and line ranges."""
@@ -138,24 +158,30 @@ def load_golden(path: Path | None = None) -> GoldenSet:
 
 
 def _check_shape(golden: GoldenSet) -> None:
-    counts: dict[str, int] = {}
+    counts: dict[str, dict[str, int]] = {}
     ids: set[str] = set()
     for case in golden.cases:
         if case.id in ids:
             raise ValueError(f"duplicate case {case.id}")
         ids.add(case.id)
-        counts[case.category] = counts.get(case.category, 0) + 1
+        per_source = counts.setdefault(case.source, {})
+        per_source[case.category] = per_source.get(case.category, 0) + 1
         if case.answerable and not case.expected_locations:
             raise ValueError(f"{case.id} is answerable but has no expected location")
         if not case.answerable and case.expected_locations:
             raise ValueError(f"{case.id} is unanswerable but has expected locations")
-    if counts != EXPECTED_COUNTS:
-        raise ValueError(f"category counts {counts} != {EXPECTED_COUNTS}")
     source_ids = [source.id for source in golden.sources]
-    if source_ids != ["sherlock"]:
-        raise ValueError("golden source must be sherlock")
-    if golden.sources[0].kind != "fixture":
-        raise ValueError("sherlock source must be a fixture scan")
+    if not source_ids or source_ids[0] != "sherlock":
+        raise ValueError("the first golden source must be sherlock")
+    if len(set(source_ids)) != len(source_ids):
+        raise ValueError("duplicate golden source")
+    if any(source.kind != "fixture" for source in golden.sources):
+        raise ValueError("golden sources must be fixture scans")
+    for source_id in source_ids:
+        expected = EXPECTED_COUNTS if source_id == "sherlock" else EXTRA_SOURCE_COUNTS
+        found = counts.get(source_id, {})
+        if found != expected:
+            raise ValueError(f"{source_id} category counts {found} != {expected}")
     if len(golden.judge_claims) < 30:
         raise ValueError("the judge needs at least 30 hand-labelled claims")
     known = set(source_ids)
@@ -497,6 +523,14 @@ def release_gate(
             drop = old["recall_at_12"] - metrics["recall_at_12"]
             if drop > REGRESSION_LIMIT:
                 reasons.append(f"regression:{name}")
+        previous_sources = previous.get("by_source") or {}
+        for name, metrics in (summary.get("by_source") or {}).items():
+            old = previous_sources.get(name)
+            if old is None:
+                continue
+            drop = old["recall_at_12"] - metrics["recall_at_12"]
+            if drop > REGRESSION_LIMIT:
+                reasons.append(f"regression:source:{name}")
     return not reasons, reasons
 
 
@@ -530,12 +564,21 @@ def series_summary(summaries: list[dict]) -> dict:
         for case_id, found in stages.items()
     ]
     stability.sort(key=lambda item: (item["passes"], item["id"]))
+    repositories = [
+        name
+        for name in summaries[0].get("by_source") or {}
+        if all(name in (summary.get("by_source") or {}) for summary in summaries)
+    ]
     return {
         "runs": len(summaries),
         "overall": _mean_metrics([summary["overall"] for summary in summaries]),
         "by_category": {
             name: _mean_metrics([summary["by_category"][name] for summary in summaries])
             for name in categories
+        },
+        "by_source": {
+            name: _mean_metrics([summary["by_source"][name] for summary in summaries])
+            for name in repositories
         },
         "judge_trusted": all(summary["judge_trusted"] for summary in summaries),
         "judge_agreement": min(summary["judge_agreement"] for summary in summaries),
@@ -656,8 +699,8 @@ def verify_snapshot(root, spec):
         raise EvalFailure(f"snapshot_conflict: {root}")
 
 
-def prepare_snapshot(golden, project_root):
-    spec = golden.sources[0]
+def prepare_snapshot(golden, project_root, spec: SourceSpec | None = None):
+    spec = spec or golden.sources[0]
     dest = project_root / spec.root
     if dest.exists():
         verify_snapshot(dest, spec)
@@ -725,8 +768,13 @@ def run_eval(
     owner_id=None,
     apply_gate: bool = True,
 ) -> dict:
-    """Index, ask, score, and store one run. Calibrate does not apply the gate."""
+    """Index, ask, score, and store one run. Calibrate does not apply the gate.
+
+    A run for a user's own repository asks only the first source's questions.
+    """
     golden = golden or load_golden()
+    if repository_id is not None:
+        golden = golden.only(golden.sources[0].id)
     ask_settings = settings
     if calibrate:
         ask_settings = settings.model_copy(update={"evidence_distance_threshold": None})
@@ -740,6 +788,10 @@ def run_eval(
         ):
             raise EvalFailure("missing_source")
         reason = eval_block_reason(session, source, golden.sources[0])
+        for spec in golden.sources[1:]:
+            reason = reason or eval_block_reason(
+                session, session.get(Repository, sources[spec.id]), spec
+            )
         if reason:
             raise EvalFailure(reason)
         scope = benchmark_scope(source.owner_id, source.id, golden)
@@ -1079,6 +1131,7 @@ def _score_case(session, owner_id, case: Case, query: Query, llm) -> dict:
         injection_ok=injection_ok,
     )
     row["case_id"] = case.id
+    row["source"] = case.source
     row["citation_judgments"] = judgments
     row["stage"] = _stage(case, overlaps, citation_hit, shown, query.status)
     return row
@@ -1235,8 +1288,12 @@ def _summary(rows: list[dict], trusted: bool, judge_agreement: float) -> dict:
     by_category = {}
     for name in sorted({row["category"] for row in rows}):
         by_category[name] = aggregate([row for row in rows if row["category"] == name])
+    by_source = {}
+    for name in dict.fromkeys(row["source"] for row in rows):
+        by_source[name] = aggregate([row for row in rows if row["source"] == name])
     return {
         "overall": aggregate(rows),
+        "by_source": by_source,
         "citation_judgments": {
             row["case_id"]: row["citation_judgments"] for row in rows
         },
@@ -1314,6 +1371,12 @@ def print_series_report(result: dict) -> None:
     for name in SPREAD_METRICS:
         values = " ".join(f"{run['overall'][name]:.3f}" for run in result["runs"])
         print(f"runs {name}: {values}")
+    for name, metrics in (summary.get("by_source") or {}).items():
+        shown = " ".join(
+            f"{metric}={metrics[metric]:.3f}"
+            for metric in ("recall_at_12", "citation_hit_rate", "citation_support")
+        )
+        print(f"source {name}: {shown}")
     previous = (result["previous"] or {}).get("overall") or {}
     for name in REPORTED_METRICS:
         if name in previous:
@@ -1344,12 +1407,24 @@ def main(
         default=SERIES_RUNS,
         help="identical runs in the series that the gate reads (run only)",
     )
+    parser.add_argument(
+        "--source",
+        help="ask only this repository's questions (default: every repository)",
+    )
     args = parser.parse_args(argv)
     if args.repeat < 1:
         parser.error("--repeat must be at least 1")
+    try:
+        golden = load_golden()
+        if args.source:
+            golden = golden.only(args.source)
+    except ValueError as exc:
+        print(f"failed={exc}")
+        return 1
     if args.command == "prepare":
         try:
-            print(prepare_snapshot(load_golden(), REPO_ROOT))
+            for spec in golden.sources:
+                print(prepare_snapshot(golden, REPO_ROOT, spec))
         except (EvalFailure, ValueError, OSError) as exc:
             print(f"failed={exc}")
             return 1
@@ -1364,10 +1439,17 @@ def main(
     llm = llm or LLM(settings)
     try:
         if args.command == "calibrate":
-            result = run_eval(session_factory, settings, embedder, llm, calibrate=True)
+            result = run_eval(
+                session_factory, settings, embedder, llm, golden=golden, calibrate=True
+            )
         else:
             result = run_series(
-                session_factory, settings, embedder, llm, repeat=args.repeat
+                session_factory,
+                settings,
+                embedder,
+                llm,
+                repeat=args.repeat,
+                golden=golden,
             )
     except EvalFailure as error:
         print(f"failed={error.code}")

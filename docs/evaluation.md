@@ -33,11 +33,18 @@ The set is a versioned file in the project repository, `app/golden.yaml`. Each c
 
 ### Composition
 
-The first version targets about 80 cases:
+The set has 200 cases on four repositories, each pinned to a commit:
 
-| Source | Purpose |
-| --- | --- |
-| Sherlock at `e40a45ec` | Code location, explanation, structure, documentation, and examples |
+| Source | Cases | Purpose |
+| --- | --- | --- |
+| Sherlock (`sherlock-project/sherlock` at `e40a45ec`) | 80 | Every category below, including abstention and prompt injection |
+| twine (`pypa/twine` at `ecad921d`) | 40 | Locate 12, explain 10, structure 8, docs 10 |
+| llm (`simonw/llm` at `9badf01f`) | 40 | Same mix |
+| theHarvester (`laramies/theHarvester` at `68795778`) | 40 | Same mix; an OSINT command-line tool like Sherlock |
+
+The three extra repositories show whether retrieval and answers hold up on code the system was not tuned on. Their questions were drafted from the code at the pinned commits and checked against the labelled lines. Abstention and injection are measured on Sherlock only.
+
+The Sherlock cases:
 
 | Category | Cases |
 | --- | --- |
@@ -126,7 +133,7 @@ Golden questions go through the same API code path as users, with `origin = eval
 
 A run must also not regress any category by more than 5 points against the last passing run.
 
-`python -m app.eval run` runs the golden set three times (`--repeat N` changes this) and applies the gate to the mean of the series. The answer model flips a few cases between identical runs: across three runs on Sherlock, citation support moved between 90.2% and 91.9%, and four answerable cases switched between answering and abstaining. Retrieval metrics do not move between runs. A series is compared with the mean of the last passing series, or with the last passing run when that run was not part of a series. The report lists each run's citation support, citation hit rate and false abstentions, the change from the previous series, and every case that failed in some runs (`flaky L10 2/3 generation`) or in all of them (`fail L18 0/3 packing`). Every run of a series stores the series mean and the gate result in its summary. The site's **Run evaluation** button still runs the set once.
+`python -m app.eval run` runs the golden set three times (`--repeat N` changes this) and applies the gate to the mean of the series. The answer model flips a few cases between identical runs: across three runs on Sherlock, citation support moved between 90.2% and 91.9%, and four answerable cases switched between answering and abstaining. Retrieval metrics do not move between runs. The report also gives recall@12, citation hit rate and citation support for each repository, and the gate fails when one repository's recall@12 drops by more than 5 points. `--source sherlock` asks only one repository's questions. A series is compared with the mean of the last passing series, or with the last passing run when that run was not part of a series. The report lists each run's citation support, citation hit rate and false abstentions, the change from the previous series, and every case that failed in some runs (`flaky L10 2/3 generation`) or in all of them (`fail L18 0/3 packing`). Every run of a series stores the series mean and the gate result in its summary. The site's **Run evaluation** button still runs the Sherlock questions once, on the user's own Sherlock source.
 
 The gate runs whenever any of these change: the prompt version, the answer or embedding model, chunking rules, retrieval sizes, fusion weights, or the evidence-gate threshold.
 

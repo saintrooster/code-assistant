@@ -20,6 +20,7 @@ from app.db import (
 )
 from app.eval import (
     EXPECTED_COUNTS,
+    EXTRA_SOURCE_COUNTS,
     _claims,
     _judge_answer,
     _source_fingerprint,
@@ -62,16 +63,53 @@ def settings() -> Settings:
 
 def test_golden_set_matches_the_fixtures() -> None:
     golden = load_golden()
-    counts: dict[str, int] = {}
-    for case in golden.cases:
-        counts[case.category] = counts.get(case.category, 0) + 1
-    assert counts == EXPECTED_COUNTS
-    assert len(golden.cases) == 80
+    assert len(golden.cases) == 200
     assert len(golden.judge_claims) == 30
-    assert [source.id for source in golden.sources] == ["sherlock"]
-    assert golden.sources[0].kind == "fixture"
+    assert [source.id for source in golden.sources] == [
+        "sherlock",
+        "twine",
+        "llm",
+        "theharvester",
+    ]
+    assert all(source.kind == "fixture" for source in golden.sources)
     assert golden.sources[0].origin == "sherlock-project/sherlock"
     assert golden.sources[0].commit == "e40a45ec2a074b90703b3b4b842c8a3adbd6ada3"
+    for source in golden.sources:
+        counts: dict[str, int] = {}
+        for case in golden.cases:
+            if case.source == source.id:
+                counts[case.category] = counts.get(case.category, 0) + 1
+        expected = EXPECTED_COUNTS if source.id == "sherlock" else EXTRA_SOURCE_COUNTS
+        assert counts == expected, source.id
+
+
+def test_one_source_keeps_its_cases_and_the_judge_claims() -> None:
+    golden = load_golden()
+    sherlock = golden.only("sherlock")
+    assert [source.id for source in sherlock.sources] == ["sherlock"]
+    assert len(sherlock.cases) == 80
+    assert {case.source for case in sherlock.cases} == {"sherlock"}
+    assert sherlock.judge_claims == golden.judge_claims
+    assert sherlock.version == golden.version
+    twine = golden.only("twine")
+    assert len(twine.cases) == 40
+    with pytest.raises(ValueError, match="unknown source"):
+        golden.only("nope")
+
+
+def test_shape_rejects_a_source_with_the_wrong_mix(tmp_path) -> None:
+    import yaml
+
+    from app.eval import GOLDEN_PATH
+
+    raw = yaml.safe_load(GOLDEN_PATH.read_text(encoding="utf-8"))
+    case = next(item for item in raw["cases"] if item["id"] == "TW-D01")
+    case["category"] = "locate"
+    path = tmp_path / "app" / "golden.yaml"
+    path.parent.mkdir()
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="twine category counts"):
+        load_golden(path)
 
 
 def test_judge_agreement_threshold() -> None:
@@ -139,8 +177,12 @@ def _indexed_repository(factory) -> None:
 
 def test_run_asks_every_golden_question(factory) -> None:
     _indexed_repository(factory)
-    result = run_eval(factory, settings(), FakeEmbedder(), FakeLLM("supported"))
+    golden = load_golden().only("sherlock")
+    result = run_eval(
+        factory, settings(), FakeEmbedder(), FakeLLM("supported"), golden=golden
+    )
     assert result["passed"] is False
+    assert set(result["summary"]["by_source"]) == {"sherlock"}
     with factory() as session:
         assert session.query(EvalRun).count() == 1
         assert session.query(Evaluation).count() == 80
@@ -179,7 +221,7 @@ def test_gate_fails_when_a_threshold_is_missed() -> None:
 def test_eval_command_runs_on_fixtures(factory, capsys) -> None:
     _indexed_repository(factory)
     code = main(
-        ["run", "--repeat", "1"],
+        ["run", "--repeat", "1", "--source", "sherlock"],
         session_factory=factory,
         settings=settings(),
         embedder=FakeEmbedder(),
@@ -206,7 +248,7 @@ def test_eval_command_runs_on_fixtures(factory, capsys) -> None:
     assert run.summary["judge_trusted"] is True
     assert len(evaluations) == 80
     assert {item.case_id for item in evaluations} == {
-        case.id for case in load_golden().cases
+        case.id for case in load_golden().only("sherlock").cases
     }
     assert queries and all(query.origin == "eval" for query in queries)
     assert len(sources) == 1
@@ -220,7 +262,7 @@ def test_eval_command_runs_on_fixtures(factory, capsys) -> None:
     assert run.summary["gate_failures"]
 
     calibrate = main(
-        ["calibrate"],
+        ["calibrate", "--source", "sherlock"],
         session_factory=factory,
         settings=settings(),
         embedder=FakeEmbedder(),
@@ -350,7 +392,7 @@ def test_run_selection_is_scoped_and_exact(factory):
     from app.site import _latest_eval_rows
 
     _indexed_repository(factory)
-    golden = load_golden()
+    golden = load_golden().only("sherlock")
     with factory() as db:
         repo = db.scalar(select(Repository))
         owner, repo_id = repo.owner_id, repo.id
@@ -495,6 +537,7 @@ def _run_summary(support: float, failures: list[tuple[str, str]]) -> dict:
     return {
         "overall": overall,
         "by_category": {"locate": dict(overall)},
+        "by_source": {"sherlock": dict(overall)},
         "judge_trusted": True,
         "judge_agreement": 1.0,
         "failures": [
@@ -514,6 +557,7 @@ def test_series_gate_uses_the_mean_of_the_runs() -> None:
     mean = series_summary(runs)
     assert mean["overall"]["citation_support"] == pytest.approx(0.91)
     assert mean["by_category"]["locate"]["citation_support"] == pytest.approx(0.91)
+    assert mean["by_source"]["sherlock"]["citation_support"] == pytest.approx(0.91)
     assert mean["runs"] == 2
     passed, reasons = release_gate(mean, None, judge_trusted=mean["judge_trusted"])
     assert passed, reasons
@@ -556,7 +600,7 @@ def test_previous_series_is_compared_by_its_mean() -> None:
 def test_eval_command_runs_a_series(factory, capsys) -> None:
     _indexed_repository(factory)
     code = main(
-        ["run", "--repeat", "2"],
+        ["run", "--repeat", "2", "--source", "sherlock"],
         session_factory=factory,
         settings=settings(),
         embedder=FakeEmbedder(),
@@ -577,3 +621,32 @@ def test_eval_command_runs_a_series(factory, capsys) -> None:
     assert all(run.summary["gate_failures"] for run in runs)
     assert "runs=2" in report
     assert "recall_at_12=" in report
+
+
+def test_gate_fails_when_one_repository_regresses() -> None:
+    current = _run_summary(0.95, [])
+    current["by_source"]["twine"] = {**current["overall"], "recall_at_12": 0.80}
+    previous = _run_summary(0.95, [])
+    previous["by_source"]["twine"] = {**previous["overall"], "recall_at_12": 0.90}
+    passed, reasons = release_gate(current, previous, judge_trusted=True)
+    assert not passed
+    assert reasons == ["regression:source:twine"]
+
+
+def test_run_for_a_users_repository_asks_only_its_source(factory) -> None:
+    _indexed_repository(factory)
+    with factory() as db:
+        repo = db.scalar(select(Repository))
+        owner, repo_id = repo.owner_id, repo.id
+    result = run_eval(
+        factory,
+        settings(),
+        FakeEmbedder(),
+        FakeLLM("supported"),
+        golden=load_golden(),
+        owner_id=owner,
+        repository_id=repo_id,
+    )
+    with factory() as db:
+        assert db.query(Evaluation).count() == 80
+    assert set(result["summary"]["by_source"]) == {"sherlock"}

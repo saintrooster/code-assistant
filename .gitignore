@@ -21,7 +21,7 @@ htmlcov/
 
 # Retrieval benchmark cache (question embeddings) and downloaded fixtures
 .cache/
-/eval/fixtures/sherlock/
+/eval/fixtures/
 
 # Editors and OS
 .idea/
