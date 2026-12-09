@@ -1,4 +1,4 @@
-version: '7'
+version: '8'
 sources:
 - id: sherlock
   kind: fixture
@@ -1748,6 +1748,7 @@ cases:
   expected_locations:
   - {path: llm/default_plugins/openai_models.py, start_line: 1612, end_line: 1616}
   - {path: llm/utils.py, start_line: 97, end_line: 193}
+  - {path: docs/contributing.md, start_line: 24, end_line: 38}
   expected_facts:
   - Setting LLM_OPENAI_SHOW_RESPONSES makes the OpenAI client use a logging HTTP client that prints requests and responses.
 - id: LL-E10
@@ -2082,6 +2083,7 @@ cases:
   expected_locations:
   - {path: theHarvester/lib/database.py, start_line: 785, end_line: 921}
   - {path: theHarvester/lib/database.py, start_line: 87, end_line: 87}
+  - {path: docs/wiki/Results-and-Local-Data.md, start_line: 114, end_line: 137}
   expected_facts:
   - ResultStore.save_run() writes the run, executions, results and their origins to ~/.local/share/theHarvester/stash.sqlite.
 - id: HV-S05
@@ -2192,6 +2194,7 @@ cases:
   question: What do you need to install before taking screenshots?
   expected_locations:
   - {path: docs/wiki/Troubleshooting.md, start_line: 72, end_line: 80}
+  - {path: docs/wiki/Operator-Workflows.md, start_line: 145, end_line: 150}
   expected_facts:
   - The Playwright Chromium browser, with uv run playwright install chromium.
 - id: HV-D09
@@ -2210,6 +2213,7 @@ cases:
   question: How do you run theHarvester with Docker Compose?
   expected_locations:
   - {path: README.md, start_line: 174, end_line: 187}
+  - {path: docs/wiki/Installation.md, start_line: 74, end_line: 88}
   expected_facts:
   - Write an API key to .secrets/operator-api-key and run docker compose up --build -d.
 # Abstention and injection on the three added repositories: four questions
