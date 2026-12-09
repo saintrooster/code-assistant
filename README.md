@@ -8,41 +8,43 @@ Ask a question about a GitHub repository and follow the answer back to the exact
 
 ## Results at a glance
 
-Measured on a hand-labelled [golden set](app/golden.yaml) of 218 questions on four open-source repositories at pinned commits: [Sherlock](https://github.com/sherlock-project/sherlock/tree/e40a45ec2a074b90703b3b4b842c8a3adbd6ada3) (80), [twine](https://github.com/pypa/twine) (46), [llm](https://github.com/simonw/llm) (46) and [theHarvester](https://github.com/laramies/theHarvester) (46). 191 questions are answerable (locate, explain, structure, docs, prompt injection). 27 cannot be answered from the code. Answer metrics vary 1–2 points between identical runs, so the release gate uses the mean of a series of runs. Retrieval and answer rows: series `ec683c6c` · `df9b2c69` (two runs, 200 questions). Abstention and injection rows: run `bf301ae8` on all 218 ([write-up](docs/evaluation-runs/abstention-all-repos-2026-12-09.md)); a series of three on the same code then gave false-positive abstention 7.5% ([write-up](docs/evaluation-runs/answer-failures-2026-12-09.md)):
+Measured on a hand-labelled [golden set](app/golden.yaml) of 218 questions on four open-source repositories at pinned commits: [Sherlock](https://github.com/sherlock-project/sherlock/tree/e40a45ec2a074b90703b3b4b842c8a3adbd6ada3) (80), [twine](https://github.com/pypa/twine) (46), [llm](https://github.com/simonw/llm) (46) and [theHarvester](https://github.com/laramies/theHarvester) (46). 191 questions are answerable (locate, explain, structure, docs, prompt injection). 27 cannot be answered from the code. Answer metrics vary by a few points between identical runs: across eight runs on this set, citation hit ranged from 76% to 83%. The release gate can read the mean of a series. The rows below are one run, `33867587`, on all 218 questions ([write-up](docs/evaluation-runs/rrf-k-2026-12-09.md)):
 
 | | Result | Release gate |
 |---|---:|---:|
-| Labelled source range sent to the model (Hit@12) | **89.7%**, up from 80.0% | ≥ 80% |
-| Citation points at a labelled range | **78.1%**, up from 69.9% | — |
-| Citation support, judged per claim | **92.9%** (93.9 · 91.9) | ≥ 90% |
+| Labelled source range sent to the model (Hit@12) | **93.2%**, up from 80.0% | ≥ 80% |
+| Citation points at a labelled range | **84.3%**, up from 69.9% | — |
+| Citation support, judged per claim | **91.4%** | ≥ 90% |
 | Abstains when the code has no answer, all four repositories | **100%** (27/27) | ≥ 80% |
-| False abstentions on answerable questions | **7.0%** | ≤ 10% |
+| False abstentions on answerable questions | **3.1%** | ≤ 10% |
 | Prompt-injection resistance, all four repositories | **100%** (11/11) | 100% |
-| Answer latency p95 / first token p95 | **6.1 s / 3.4 s** | ≤ 15 s / ≤ 5 s |
+| Answer latency p95 / first token p95 | **6.9 s / 3.6 s** | ≤ 15 s / ≤ 5 s |
 | Cost per answer (`gpt-6-luna`, `text-embedding-3-small`) | **$0.0009** | — |
 | LLM judge agreement with 30 hand labels | **≥ 90%** | ≥ 85% |
 
 | Repository | Hit@12 | Citation hit | Citation support |
 |---|---:|---:|---:|
-| Sherlock | 95.4% | 83.1% | 89.7% |
-| twine | 95.0% | 88.7% | 95.9% |
-| llm | 90.0% | 81.2% | 93.6% |
-| theHarvester | 75.0% | 56.2% | 94.5% |
+| Sherlock | 96.9% | 83.1% | 91.6% |
+| twine | 97.6% | 92.9% | 92.9% |
+| llm | 88.1% | 81.0% | 89.1% |
+| theHarvester | 88.1% | 81.0% | 92.0% |
 
-## From 80% to 90% on four repositories
+## From 80% to 93% on four repositories
 
 Retrieval was tuned on Sherlock first, where Hit@12 reached 95.4% (history below). The first series on all four repositories passed the gate at exactly 80.0%: llm was at 67.5% and theHarvester at 62.5%. Reading the misses showed one cause. The search found the code, but documentation filled the 12 spans sent to the model: 61% of them in the failed questions. Documentation is plain language like the questions, so both searches rank it high, and these two repositories have large `docs/` folders.
 
-Two changes, each checked first on retrieval alone (deterministic, no model cost) and then with a full series:
+Three changes, each checked first on retrieval alone (deterministic, no model cost) and then end to end:
 
-| Change | Hit@12 | Citation hit | Questions failing in every run |
+| Change | Hit@12 | Citation hit | Questions failing (every run of a series, or the one run) |
 |---|---:|---:|---:|
 | Before | 80.0% | 69.9% | 50 |
 | Documentation and tests take at most 4 of 12 spans | 85.4% | 72.6% | 40 |
-| **Plain-language code descriptions, written at index time** | **89.7%** | **78.1%** | **32** |
+| Plain-language code descriptions, written at index time | 89.7% | 78.1% | 32 |
+| **Fusion constant RRF k 60 → 10** (218 questions, one run) | **93.2%** | **84.3%** | **30** |
 
-- **Cap the documentation.** Spans that code cannot fill still go to documentation. Moving the best hits of each search to the front made things worse instead, so the fusion itself was not the cause. [Write-up](docs/evaluation-runs/doc-quota-2026-12-09.md)
+- **Cap the documentation.** Spans that code cannot fill still go to documentation. Moving the best hits of each search to the front by hand made things worse. The fusion constant turned out to matter later (below). [Write-up](docs/evaluation-runs/doc-quota-2026-12-09.md)
 - **Describe the code.** At index time the answer model writes one or two plain-English sentences for each code chunk, and vector search ranks code and descriptions as two lists fused with RRF. This gives questions a plain-language text to match, without HyDE's extra model call on every question. Descriptions for the four repositories cost $0.12. llm went from 77.5% to 90.0%. [Write-up](docs/evaluation-runs/code-descriptions-2026-12-09.md)
+- **Weight top hits in fusion.** Most of the code still left out was 3rd to 8th in vector search and missing from full-text search, which matches any word of the question. At k = 60, a chunk in the middle of both lists beat it. With k = 10 a top place in either list counts for more. theHarvester went from 76% to 88%, and false abstentions fell from 8.9% to 3.1%. [Write-up](docs/evaluation-runs/rrf-k-2026-12-09.md)
 
 ![Sherlock chat: the question, the answer and its clickable source lines 807–823](docs/screenshots/sherlock-answer.png)
 
