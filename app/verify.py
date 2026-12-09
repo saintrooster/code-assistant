@@ -7,8 +7,10 @@ lines it cites. It lists the supported claims and, for each other claim, a
 shorter version that states only what those lines state. The shorter versions
 are checked once more with the same rules; a version that passes replaces its
 claim and keeps the claim's markers. Every other unsupported claim is removed
-with its markers. When nothing is left, the answer becomes insufficient. A
-checker that fails or cannot be read leaves the answer as it is.
+with its markers. Text after the last citation cites nothing, so it cannot
+be checked: it is removed too, unless it is only punctuation. When nothing is
+left, the answer becomes insufficient. A checker that fails or cannot be read
+leaves the answer as it is.
 """
 
 import json
@@ -18,7 +20,7 @@ from dataclasses import dataclass
 
 from app.providers import LLM, LLMError, Usage
 
-VERIFY_VERSION = "verify-2"
+VERIFY_VERSION = "verify-3"
 
 VERIFY_RULES = (
     "You check an answer about a code repository against the lines it cites. "
@@ -239,6 +241,10 @@ def check_claims(
 
     text = answer
     removed = 0
+    tail_start = max(group.end for group in claim_groups(answer, offsets))
+    if re.search(r"\w", answer[tail_start:]):
+        text = answer[:tail_start]
+        removed += 1
     for number in range(len(judged), 0, -1):
         group = judged[number - 1]
         if number in verdict.supported:
