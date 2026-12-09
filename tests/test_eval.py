@@ -650,3 +650,14 @@ def test_run_for_a_users_repository_asks_only_its_source(factory) -> None:
     with factory() as db:
         assert db.query(Evaluation).count() == 80
     assert set(result["summary"]["by_source"]) == {"sherlock"}
+
+
+def test_descriptions_are_part_of_the_index_fingerprint() -> None:
+    on = settings()
+    off = on.model_copy(update={"index_descriptions": False})
+    other_model = on.model_copy(update={"llm_model": "another-model"})
+    assert _source_fingerprint(on) != _source_fingerprint(off)
+    assert _source_fingerprint(on) != _source_fingerprint(other_model)
+    assert _source_fingerprint(off) == _source_fingerprint(
+        off.model_copy(update={"llm_model": "another-model"})
+    )

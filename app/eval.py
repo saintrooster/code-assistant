@@ -42,6 +42,7 @@ from app.db import (
     list_citations,
     list_sources,
 )
+from app.describe import DESCRIBE_PROMPT_VERSION
 from app.prepare import (
     MAX_CHUNK_TOKENS,
     MAX_MAP_TOKENS,
@@ -50,6 +51,7 @@ from app.prepare import (
     clock_now,
     index_from_result,
     lines_text,
+    make_describer,
     run_index_job,
     scan_tree,
 )
@@ -614,6 +616,13 @@ def config_snapshot(settings: Settings) -> dict:
         "window_lines": WINDOW_LINES,
         "window_overlap": WINDOW_OVERLAP,
         "map_max_tokens": MAX_MAP_TOKENS,
+        # Descriptions are written by the answer model, so its name is part
+        # of the index when they are on.
+        "descriptions": (
+            f"{DESCRIBE_PROMPT_VERSION}:{settings.llm_model}"
+            if settings.index_descriptions
+            else None
+        ),
         "retrieval_top_k": settings.retrieval_top_k,
         "retrieval_rrf_k": settings.retrieval_rrf_k,
         "retrieval_max_spans": settings.retrieval_max_spans,
@@ -799,7 +808,13 @@ def run_eval(
     if calibrate:
         ask_settings = settings.model_copy(update={"evidence_distance_threshold": None})
     sources = _ensure_sources(
-        session_factory, settings, embedder, golden, repository_id, owner_id
+        session_factory,
+        settings,
+        embedder,
+        golden,
+        repository_id,
+        owner_id,
+        describer=make_describer(settings, llm),
     )
     with session_factory() as session:
         source = session.get(Repository, sources[golden.sources[0].id])
@@ -905,7 +920,13 @@ def run_series(
 
 
 def _ensure_sources(
-    session_factory, settings, embedder, golden: GoldenSet, repository_id, owner_id
+    session_factory,
+    settings,
+    embedder,
+    golden: GoldenSet,
+    repository_id,
+    owner_id,
+    describer=None,
 ) -> dict:
     if repository_id is not None:
         with session_factory() as session:
@@ -927,7 +948,12 @@ def _ensure_sources(
             verify_snapshot(root, spec)
             _check_source_ranges(golden, spec, root)
             reused = _index_source(
-                session_factory, settings, embedder, spec, fingerprint
+                session_factory,
+                settings,
+                embedder,
+                spec,
+                fingerprint,
+                describer=describer,
             )
         ready[spec.id] = reused
     return ready
@@ -973,7 +999,13 @@ def _keep_files(scanned, keep):
 
 
 def _index_source(
-    session_factory, settings, embedder, spec: SourceSpec, fingerprint: str, keep=None
+    session_factory,
+    settings,
+    embedder,
+    spec: SourceSpec,
+    fingerprint: str,
+    keep=None,
+    describer=None,
 ):
     """Index one snapshot. ``keep(file)`` may drop scanned files first."""
     root = REPO_ROOT / spec.root
@@ -1017,6 +1049,7 @@ def _index_source(
             settings,
             embedder,
             sleep=lambda _seconds: None,
+            describer=describer,
         )
     else:
         index_from_result(
@@ -1029,6 +1062,7 @@ def _index_source(
             lambda _seconds: None,
             lambda: False,
             None,
+            describer=describer,
         )
     _require_ready(session_factory, source_id, spec.commit)
     return source_id

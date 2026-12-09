@@ -148,6 +148,7 @@ class IndexJob(Base):
     secrets_redacted: Mapped[int | None] = mapped_column(Integer)
     tokens_embedded: Mapped[int | None] = mapped_column(Integer)
     embedding_cost_usd: Mapped[float | None] = mapped_column(Numeric(14, 6))
+    description_cost_usd: Mapped[float | None] = mapped_column(Numeric(14, 6))
     error_code: Mapped[str | None] = mapped_column(String(64))
     error_message: Mapped[str | None] = mapped_column(Text)
     retryable: Mapped[bool | None]
@@ -216,6 +217,11 @@ class CodeChunk(Base):
         TSVECTOR, Computed(SEARCH_VECTOR_SQL, persisted=True)
     )
     embedding: Mapped[list[float] | None] = mapped_column(Vector())
+    # Plain-language summary written at index time (app/describe.py) and
+    # its vector, searched as a second semantic list. Tests and
+    # documentation have none.
+    description: Mapped[str | None] = mapped_column(Text)
+    description_embedding: Mapped[list[float] | None] = mapped_column(Vector())
 
 
 class Query(Base):

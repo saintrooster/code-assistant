@@ -361,3 +361,110 @@ def test_main_returns_on_interrupt(monkeypatch) -> None:
 
     monkeypatch.setattr("app.prepare.serve", interrupted)
     assert main() == 0
+
+
+class _DescribeAll:
+    """Describes every chunk it is given, or fails like a model outage."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.fail = fail
+        self.seen: list[str] = []
+
+    def describe(self, items):
+        from app.describe import DescribeResult
+
+        self.seen.extend(item.path for item in items)
+        if self.fail:
+            return DescribeResult(failed_batches=1)
+        return DescribeResult(
+            texts={item.key: f"Explains {item.path}" for item in items},
+            input_tokens=1_000_000,
+            output_tokens=0,
+        )
+
+
+def _index_code_tree(factory, tmp_path, describer):
+    from app.prepare import index_from_result, scan_tree
+
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "core.py").write_text(
+        "def run():\n    return 1\n", encoding="utf-8"
+    )
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_core.py").write_text(
+        "def test_run():\n    assert True\n", encoding="utf-8"
+    )
+    (tmp_path / "README.md").write_text("# Pkg\n\nAbout pkg.\n", encoding="utf-8")
+    settings = make_settings()
+    scanned = scan_tree(tmp_path, settings, allow_code=True, commit_sha="a" * 40)
+    with factory() as session:
+        user = User(email="owner@example.com")
+        session.add(user)
+        session.flush()
+        source = Repository(
+            owner_id=user.id, source_kind="github", origin="o/pkg", status="indexing"
+        )
+        session.add(source)
+        session.flush()
+        job = IndexJob(
+            repository_id=source.id,
+            attempt=1,
+            status="running",
+            started_at=clock_now(),
+            lease_expires_at=clock_now() + timedelta(minutes=15),
+        )
+        session.add(job)
+        session.commit()
+        source_id, job_id = source.id, job.id
+    index_from_result(
+        factory,
+        settings,
+        FakeEmbedder(),
+        job_id,
+        scanned,
+        clock_now,
+        lambda _seconds: None,
+        lambda: False,
+        None,
+        describer=describer,
+    )
+    with factory() as session:
+        chunks = {
+            chunk.path: chunk
+            for chunk in session.scalars(
+                select(CodeChunk).where(CodeChunk.repository_id == source_id)
+            )
+        }
+        for chunk in chunks.values():
+            session.expunge(chunk)
+        job = session.get(IndexJob, job_id)
+        session.expunge(job)
+    return source_of(factory, source_id), job, chunks
+
+
+def test_code_chunks_get_descriptions_and_their_vectors(factory, tmp_path) -> None:
+    describer = _DescribeAll()
+    source, job, chunks = _index_code_tree(factory, tmp_path, describer)
+    assert source.status == "ready"
+    assert describer.seen == ["pkg/core.py"]
+    core = chunks["pkg/core.py"]
+    assert core.description == "Explains pkg/core.py"
+    assert core.description_embedding is not None
+    assert len(core.description_embedding) == 4
+    assert chunks["tests/test_core.py"].description is None
+    assert chunks["README.md"].description_embedding is None
+    assert float(job.description_cost_usd) == 0.10
+
+
+def test_a_model_outage_still_indexes_without_descriptions(factory, tmp_path) -> None:
+    source, _job, chunks = _index_code_tree(factory, tmp_path, _DescribeAll(fail=True))
+    assert source.status == "ready"
+    assert chunks["pkg/core.py"].description is None
+    assert chunks["pkg/core.py"].embedding is not None
+
+
+def test_no_describer_leaves_chunks_undescribed(factory, tmp_path) -> None:
+    source, job, chunks = _index_code_tree(factory, tmp_path, None)
+    assert source.status == "ready"
+    assert all(chunk.description is None for chunk in chunks.values())
+    assert job.description_cost_usd is None

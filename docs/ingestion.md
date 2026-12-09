@@ -64,7 +64,8 @@ flowchart TD
 | Store files | Persist decoded text of kept files only. | `File` |
 | Parse | Find symbols in supported languages and headings in documentation. | Kept for chunking |
 | Chunk | Split each file into spans. The database maintains a `tsvector` over chunk text, symbol name, section title, and path. | `CodeChunk` |
-| Embed | Batch chunk text through the source's embedding model. | `CodeChunk.embedding` |
+| Describe | The answer model writes one or two plain-English sentences per code chunk outside tests, eight chunks per call. A failed call leaves those chunks without a description; indexing goes on. Off with `INDEX_DESCRIPTIONS=false`, and skipped when no answer-model key is set. | `CodeChunk.description` |
+| Embed | Batch chunk text, and each description, through the source's embedding model. | `CodeChunk.embedding`, `CodeChunk.description_embedding` |
 | Map | Build the repository outline. | `Repository.repo_map` |
 | Ready | Set the source to `ready` and the job to `succeeded` in one transaction. | `Repository`, `IndexJob` |
 

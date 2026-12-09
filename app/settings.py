@@ -59,6 +59,11 @@ class Settings(BaseSettings):
     llm_usd_per_million_input_tokens: float = 0.10
     llm_usd_per_million_output_tokens: float = 0.50
 
+    # Index time: the answer model writes a short description of each code
+    # chunk (app/describe.py). Without an answer-model key nothing is described.
+    index_descriptions: bool = True
+    describe_concurrency: int = 8
+
     # Retrieval. The evidence gate stays off until a threshold is configured.
     retrieval_top_k: int = 80
     retrieval_rrf_k: int = 60

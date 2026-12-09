@@ -695,6 +695,10 @@ def _unique_symbol(identifiers: list[str], chunks: list[CodeChunk]) -> CodeChunk
     return None
 
 
+# RRF constant for fusing the code and description vector lists.
+SEMANTIC_RRF_K = 60
+
+
 def _semantic(
     session: Session,
     source_id: uuid.UUID,
@@ -704,19 +708,82 @@ def _semantic(
     start_line: int | None,
     end_line: int | None,
 ) -> list[_Hit]:
-    distance = CodeChunk.embedding.cosine_distance(vector)
+    """Vector candidates from the code and from its descriptions.
+
+    Each list is ranked on its own and the two are fused with RRF, so a chunk
+    near the question in either one rises. The distance kept is the smaller
+    of the two. Without descriptions this is the plain code ranking.
+    """
+    code = _nearest(
+        session,
+        source_id,
+        CodeChunk.embedding,
+        vector,
+        limit,
+        path,
+        start_line,
+        end_line,
+    )
+    described = _nearest(
+        session,
+        source_id,
+        CodeChunk.description_embedding,
+        vector,
+        limit,
+        path,
+        start_line,
+        end_line,
+    )
+    if not described:
+        return [
+            _Hit(chunk=chunk, semantic_rank=rank, semantic_distance=value)
+            for rank, (chunk, value) in enumerate(code, start=1)
+        ]
+    scores: dict[uuid.UUID, float] = {}
+    best: dict[uuid.UUID, tuple[CodeChunk, float]] = {}
+    for ranked in (code, described):
+        for rank, (chunk, value) in enumerate(ranked, start=1):
+            scores[chunk.id] = scores.get(chunk.id, 0.0) + 1.0 / (SEMANTIC_RRF_K + rank)
+            if chunk.id not in best or value < best[chunk.id][1]:
+                best[chunk.id] = (chunk, value)
+    ordered = sorted(
+        scores,
+        key=lambda chunk_id: (
+            -scores[chunk_id],
+            best[chunk_id][0].path,
+            best[chunk_id][0].ordinal,
+            str(chunk_id),
+        ),
+    )[:limit]
+    return [
+        _Hit(
+            chunk=best[chunk_id][0],
+            semantic_rank=rank,
+            semantic_distance=best[chunk_id][1],
+        )
+        for rank, chunk_id in enumerate(ordered, start=1)
+    ]
+
+
+def _nearest(
+    session: Session,
+    source_id: uuid.UUID,
+    column,
+    vector: list[float],
+    limit: int,
+    path: str | None,
+    start_line: int | None,
+    end_line: int | None,
+) -> list[tuple[CodeChunk, float]]:
+    distance = column.cosine_distance(vector)
     statement = (
         select(CodeChunk, distance.label("distance"))
-        .where(CodeChunk.repository_id == source_id, CodeChunk.embedding.is_not(None))
+        .where(CodeChunk.repository_id == source_id, column.is_not(None))
         .order_by(distance, CodeChunk.path, CodeChunk.ordinal, CodeChunk.id)
         .limit(limit)
     )
     statement = _limit_place(statement, path, start_line, end_line)
-    rows = session.execute(statement).all()
-    return [
-        _Hit(chunk=chunk, semantic_rank=rank, semantic_distance=float(value))
-        for rank, (chunk, value) in enumerate(rows, start=1)
-    ]
+    return [(chunk, float(value)) for chunk, value in session.execute(statement).all()]
 
 
 def _lexical(
