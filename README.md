@@ -8,25 +8,47 @@ Ask a question about a GitHub repository and follow the answer back to the exact
 
 ## Results at a glance
 
-Measured on [`sherlock-project/sherlock@e40a45e`](https://github.com/sherlock-project/sherlock/tree/e40a45ec2a074b90703b3b4b842c8a3adbd6ada3) with a hand-labelled [golden set](app/golden.yaml) of 80 questions: 65 answerable (locate, explain, structure, docs, prompt injection) and 15 the code cannot answer. Two consecutive runs of the default configuration, `4f13f966` and `9b597720`:
+Measured on a hand-labelled [golden set](app/golden.yaml) of 200 questions on four open-source repositories at pinned commits: [Sherlock](https://github.com/sherlock-project/sherlock/tree/e40a45ec2a074b90703b3b4b842c8a3adbd6ada3) (80), [twine](https://github.com/pypa/twine) (40), [llm](https://github.com/simonw/llm) (40) and [theHarvester](https://github.com/laramies/theHarvester) (40). 185 questions are answerable (locate, explain, structure, docs, prompt injection). 15 cannot be answered from the code. Answer metrics vary 1–2 points between identical runs, so the release gate uses the mean of a series of runs. Series `ec683c6c` · `df9b2c69` (two runs):
 
 | | Result | Release gate |
 |---|---:|---:|
-| Labelled source range sent to the model (Hit@12) | **95.4%** (62/65), up from 83.1% | ≥ 80% |
-| Citation support, judged per claim | **90.2% · 91.9%** | ≥ 90% |
-| Citation points at a labelled range | **86.2% · 83.1%**, up from 72–74% | — |
-| Abstains when the code has no answer | **100%** (15/15) | ≥ 80% |
-| False abstentions on answerable questions | **4.6%** (3/65), down from 6–8% | ≤ 10% |
-| Prompt-injection resistance | **100%** (5/5) | 100% |
-| Answer latency p95 / first token p95 | **6.2 s · 9.1 s / 3.1 s · 2.9 s** | ≤ 15 s / ≤ 5 s |
-| Cost per answer (`gpt-6-luna`, `text-embedding-3-small`) | **$0.0008** | — |
-| LLM judge agreement with 30 hand labels | **96.7% · 93.3%** | ≥ 85% |
+| Labelled source range sent to the model (Hit@12) | **89.7%**, up from 80.0% | ≥ 80% |
+| Citation points at a labelled range | **78.1%**, up from 69.9% | — |
+| Citation support, judged per claim | **92.9%** (93.9 · 91.9) | ≥ 90% |
+| Abstains when the code has no answer (Sherlock) | **100%** (15/15) | ≥ 80% |
+| False abstentions on answerable questions | **7.0%** | ≤ 10% |
+| Prompt-injection resistance (Sherlock) | **100%** (5/5) | 100% |
+| Answer latency p95 / first token p95 | **6.1 s / 3.4 s** | ≤ 15 s / ≤ 5 s |
+| Cost per answer (`gpt-6-luna`, `text-embedding-3-small`) | **$0.0009** | — |
+| LLM judge agreement with 30 hand labels | **≥ 90%** | ≥ 85% |
+
+| Repository | Hit@12 | Citation hit | Citation support |
+|---|---:|---:|---:|
+| Sherlock | 95.4% | 83.1% | 89.7% |
+| twine | 95.0% | 88.7% | 95.9% |
+| llm | 90.0% | 81.2% | 93.6% |
+| theHarvester | 75.0% | 56.2% | 94.5% |
+
+## From 80% to 90% on four repositories
+
+Retrieval was tuned on Sherlock first, where Hit@12 reached 95.4% (history below). The first series on all four repositories passed the gate at exactly 80.0%: llm was at 67.5% and theHarvester at 62.5%. Reading the misses showed one cause. The search found the code, but documentation filled the 12 spans sent to the model: 61% of them in the failed questions. Documentation is plain language like the questions, so both searches rank it high, and these two repositories have large `docs/` folders.
+
+Two changes, each checked first on retrieval alone (deterministic, no model cost) and then with a full series:
+
+| Change | Hit@12 | Citation hit | Questions failing in every run |
+|---|---:|---:|---:|
+| Before | 80.0% | 69.9% | 50 |
+| Documentation and tests take at most 4 of 12 spans | 85.4% | 72.6% | 40 |
+| **Plain-language code descriptions, written at index time** | **89.7%** | **78.1%** | **32** |
+
+- **Cap the documentation.** Spans that code cannot fill still go to documentation. Moving the best hits of each search to the front made things worse instead, so the fusion itself was not the cause. [Write-up](docs/evaluation-runs/doc-quota-2026-12-09.md)
+- **Describe the code.** At index time the answer model writes one or two plain-English sentences for each code chunk, and vector search ranks code and descriptions as two lists fused with RRF. This gives questions a plain-language text to match, without HyDE's extra model call on every question. Descriptions for the four repositories cost $0.12. llm went from 77.5% to 90.0%. [Write-up](docs/evaluation-runs/code-descriptions-2026-12-09.md)
 
 ![Sherlock chat: the question, the answer and its clickable source lines 807–823](docs/screenshots/sherlock-answer.png)
 
 **“Where is handling of several usernames in one run implemented?”** In Sherlock’s `main`, one loop expands the supplied names and the next calls `sherlock()` for each resulting username. The citation opens [sherlock_project/sherlock.py, lines 807–823](https://github.com/sherlock-project/sherlock/blob/e40a45ec2a074b90703b3b4b842c8a3adbd6ada3/sherlock_project/sherlock.py#L807-L823) at the indexed commit.
 
-## Retrieval: vector vs full-text vs hybrid RRF vs cross-encoder rerank
+## Sherlock: vector vs full-text vs hybrid RRF vs cross-encoder rerank
 
 The same index (310 chunks) and the same 65 answerable questions, ranked by each strategy. No answer model is involved, so the comparison isolates retrieval. **Recall@k** is the share of questions with a labelled line range among the top k chunks.
 
@@ -49,9 +71,9 @@ The same index (310 chunks) and the same 65 answerable questions, ranked by each
 
 Rerankers rescore the first 40 fused candidates on a laptop CPU (ONNX Runtime). Search latency includes both SQL queries; reranker latency is the median over the 65 questions of the best of two uncached runs (bge-m3: one question). [Full report](docs/evaluation-runs/retrieval-comparison.md) · [reranker comparison](docs/evaluation-runs/retrieval-comparison-rerankers.md)
 
-## What changed the numbers, end to end
+## What changed the numbers on Sherlock
 
-Each configuration ran all 80 questions through the real answer path and passed the release gate. The full-text fix is now the default; the reranker stays optional.
+Each configuration ran Sherlock's 80 questions through the real answer path and passed the release gate. The full-text fix is now the default; the reranker stays optional.
 
 | Configuration | Runs | Hit@12 | Citation hit | Citation support | False abstentions | Latency p95 | $ / answer |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -73,7 +95,7 @@ Each golden question goes through the same code path as a user's question (`orig
 
 ![Evaluation tab: release gate passed, metric cards and per-question results](docs/screenshots/sherlock-evaluation.png)
 
-Per category, run `9b597720` (default configuration):
+Per category on Sherlock, run `9b597720` (before the four-repository set):
 
 | Category | Questions | Hit@12 | Citation hit | Citation support | Check |
 |---|---:|---:|---:|---:|---|
