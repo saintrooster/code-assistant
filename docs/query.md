@@ -80,8 +80,10 @@ Two searches run over the source's chunks and are merged with reciprocal-rank fu
 
 | Search | Serves | Method |
 | --- | --- | --- |
-| Semantic | How something works, how to use an API, explanations | Top 80 by cosine distance between the question embedding and `CodeChunk.embedding` |
+| Semantic | How something works, how to use an API, explanations | Top 80 by cosine distance between the question embedding and `CodeChunk.embedding`, and top 80 against `CodeChunk.description_embedding`. The two vector lists are fused by RRF into one semantic list. |
 | Full-text | Where something is defined, created, or called | Top 80 by `ts_rank` over chunk text, symbol name, section title, and path. Exact identifier matches are boosted. |
+
+Code descriptions are one or two plain-English sentences per code chunk outside tests, written by the answer model at index time ([ingestion](ingestion.md)). Questions are plain language, and so is documentation, so without them vector search ranked documentation above the code a question was about. On the 200-question set they raised Hit@12 from 85.4% to 89.7% in a retrieval-only check. A source indexed without descriptions uses the code vectors alone.
 
 The two lists are merged by reciprocal-rank fusion. The constant is `retrieval_rrf_k`, default 60: a chunk at rank `r` in a list contributes `1 / (k + r)`. The lists are 80 long so a catalog file that fills the first matches does not hide the code that reads it. Packing still sends at most 12 spans.
 

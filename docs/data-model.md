@@ -222,6 +222,7 @@ One row per indexing attempt. It is also the work queue.
 | `files_skipped` | Counts by reason: binary, size, vendor, credential, decode. |
 | `secrets_redacted` | Number of redactions applied. |
 | `tokens_embedded`, `embedding_cost_usd` | Cost of the attempt. |
+| `description_cost_usd` | Answer-model cost of the code descriptions. Empty when none were written. |
 | `error_code`, `error_message`, `retryable` | Failure detail. |
 | `started_at`, `finished_at` | Attempt timing. |
 | `created_at` | When the attempt was queued. The worker claims the oldest `queued` row. |
@@ -262,6 +263,7 @@ Created when a file is split. Documentation sections are chunks too.
 | `path` | Copy of `File.path`. A generated column cannot read another table, and search has to match the path. |
 | `search_tsv` | Generated `tsvector`, `simple` configuration, over text, identifiers, symbol name, section title, and path. Slashes and dots in the path are turned into spaces first, because `simple` indexes words and drops file-path tokens. GIN index. `simple` does not stem words, so identifier spellings stay intact. |
 | `embedding` | Vector from `Repository.embedding_model`. No fixed dimension, because each source records its own model. No approximate index: search is an exact distance ordering inside one source. An approximate index filtered by source can silently drop matches. At most about 16,000 chunks per source keeps that fast. Task 10 decides on an index from measurements. |
+| `description`, `description_embedding` | One or two plain-English sentences about a code chunk outside tests, written by the answer model at index time, and their vector. Retrieval searches the vectors as a second semantic list. Empty for documentation, tests, and when the model was unavailable. |
 
 Invariants:
 

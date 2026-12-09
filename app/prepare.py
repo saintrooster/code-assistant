@@ -39,7 +39,9 @@ from app.db import (
     Repository,
     SourceUpload,
 )
+from app.describe import DescribeItem, Describer, DescribeResult, describable
 from app.providers import (
+    LLM,
     Embedder,
     EmbeddingBatch,
     EmbeddingError,
@@ -1559,6 +1561,14 @@ class EmbedderLike(Protocol):
     def embed(self, texts: list[str]) -> EmbeddingBatch: ...
 
 
+class DescriberLike(Protocol):
+    def describe(self, items: list[DescribeItem]) -> DescribeResult: ...
+
+
+# Chunks described between two heartbeats: eight model calls in parallel.
+DESCRIBE_GROUP = 64
+
+
 Clock = Callable[[], datetime]
 Sleeper = Callable[[float], None]
 
@@ -1634,10 +1644,21 @@ def run_index_job(
     sleep: Sleeper = time.sleep,
     stop: Callable[[], bool] | None = None,
     on_stage: Callable[[str], None] | None = None,
+    describer: DescriberLike | None = None,
 ) -> None:
     """Run the stages for a job that is already `running`."""
     try:
-        _run(job_id, session_factory, settings, embedder, clock, sleep, stop, on_stage)
+        _run(
+            job_id,
+            session_factory,
+            settings,
+            embedder,
+            clock,
+            sleep,
+            stop,
+            on_stage,
+            describer,
+        )
     except Exception as error:  # noqa: BLE001 - a crashed attempt must not stay running
         _fail(
             session_factory,
@@ -1666,6 +1687,7 @@ def _run(
     sleep: Sleeper,
     stop: Callable[[], bool] | None,
     on_stage: Callable[[str], None] | None,
+    describer: DescriberLike | None = None,
 ) -> None:
     with session_factory() as session:
         job = session.get(IndexJob, job_id)
@@ -1733,6 +1755,7 @@ def _run(
         sleep,
         halted,
         on_stage,
+        describer=describer,
     )
 
 
@@ -1746,8 +1769,12 @@ def index_from_result(
     sleep: Sleeper,
     halted: Callable[[], bool],
     on_stage: Callable[[str], None] | None,
+    *,
+    describer: DescriberLike | None = None,
 ) -> None:
-    """Store, chunk, embed, and mark ready from a scan that already succeeded."""
+    """Store, chunk, describe, embed, and mark ready from a scan that already
+    succeeded. Descriptions are optional: a model failure leaves chunks
+    without them and indexing goes on."""
     _stage(session_factory, settings, job_id, "extract", clock, on_stage)
 
     if halted():
@@ -1786,6 +1813,12 @@ def index_from_result(
     if halted():
         return
     try:
+        if describer is not None:
+            _describe(
+                session_factory, settings, describer, job_id, clock, halted, on_stage
+            )
+            if halted():
+                return
         _embed(
             session_factory, settings, embedder, job_id, clock, sleep, halted, on_stage
         )
@@ -1953,6 +1986,67 @@ def _store_chunks(
     return chunks
 
 
+def _describe(
+    session_factory: Callable[[], Session],
+    settings: Settings,
+    describer: DescriberLike,
+    job_id: uuid.UUID,
+    clock: Clock,
+    halted: Callable[[], bool],
+    on_stage: Callable[[str], None] | None,
+) -> None:
+    """Write a plain-language description of each code chunk outside tests."""
+    with session_factory() as session:
+        rows = session.scalars(
+            select(CodeChunk)
+            .join(IndexJob, IndexJob.repository_id == CodeChunk.repository_id)
+            .where(IndexJob.id == job_id)
+            .order_by(CodeChunk.path, CodeChunk.ordinal, CodeChunk.id)
+        ).all()
+        items = [
+            DescribeItem(
+                key=row.id,
+                path=row.path,
+                start_line=row.start_line,
+                end_line=row.end_line,
+                symbol_name=row.symbol_name,
+                text=row.text,
+            )
+            for row in rows
+            if describable(row.chunk_kind, row.path)
+        ]
+        session.commit()
+
+    cost = Decimal(0)
+    for start in range(0, len(items), DESCRIBE_GROUP):
+        if halted():
+            return
+        _ensure_time(session_factory, settings, job_id, clock)
+        group = items[start : start + DESCRIBE_GROUP]
+        result = describer.describe(group)
+        cost += _llm_cost(result.input_tokens, result.output_tokens, settings)
+        with session_factory() as session:
+            job, source = _locked(session, job_id)
+            if job is None or source is None:
+                return
+            _heartbeat(session, job, "embed", settings, clock, on_stage)
+            if result.texts:
+                for row in session.scalars(
+                    select(CodeChunk).where(CodeChunk.id.in_(list(result.texts)))
+                ):
+                    row.description = result.texts[row.id]
+            job.description_cost_usd = cost
+            session.commit()
+
+
+def _llm_cost(input_tokens: int, output_tokens: int, settings: Settings) -> Decimal:
+    return (
+        Decimal(input_tokens) * Decimal(str(settings.llm_usd_per_million_input_tokens))
+        + Decimal(output_tokens)
+        * Decimal(str(settings.llm_usd_per_million_output_tokens))
+    ) / Decimal(1_000_000)
+
+
 def _embed(
     session_factory: Callable[[], Session],
     settings: Settings,
@@ -1970,7 +2064,12 @@ def _embed(
             .where(IndexJob.id == job_id)
             .order_by(CodeChunk.path, CodeChunk.ordinal, CodeChunk.id)
         ).all()
-        pending = [(row.id, row.text) for row in rows]
+        pending = [(row.id, "embedding", row.text) for row in rows]
+        pending += [
+            (row.id, "description_embedding", row.description)
+            for row in rows
+            if row.description
+        ]
         session.commit()
 
     tokens = 0
@@ -1983,7 +2082,7 @@ def _embed(
             return
         _ensure_time(session_factory, settings, job_id, clock)
         batch = pending[start : start + size]
-        texts = [text for _, text in batch]
+        texts = [text for _, _, text in batch]
         embedded = _embed_with_retry(embedder, texts, settings, sleep)
         if dims is None:
             dims = len(embedded.vectors[0])
@@ -2005,12 +2104,14 @@ def _embed(
                 row.id: row
                 for row in session.scalars(
                     select(CodeChunk).where(
-                        CodeChunk.id.in_([chunk_id for chunk_id, _ in batch])
+                        CodeChunk.id.in_([chunk_id for chunk_id, _, _ in batch])
                     )
                 )
             }
-            for (chunk_id, _), vector in zip(batch, embedded.vectors, strict=True):
-                by_id[chunk_id].embedding = vector
+            for (chunk_id, column, _), vector in zip(
+                batch, embedded.vectors, strict=True
+            ):
+                setattr(by_id[chunk_id], column, vector)
             job.tokens_embedded = tokens
             job.embedding_cost_usd = cost
             source.embedding_model = model
@@ -2249,6 +2350,7 @@ def serve(
     clock: Callable = clock_now,
     sleep: Callable[[float], None] = time.sleep,
     poll_seconds: float = 0.5,
+    describer: DescriberLike | None = None,
 ) -> None:
     """Claim queued jobs and reap expired leases until `stop` is set."""
     next_reap = clock()
@@ -2275,7 +2377,21 @@ def serve(
             clock=clock,
             sleep=sleep,
             stop=stop.is_set,
+            describer=describer,
         )
+
+
+def make_describer(settings: Settings, llm=None) -> Describer | None:
+    """The answer model as a describer, or None when descriptions are off or
+    no answer-model key is set."""
+    if not settings.index_descriptions:
+        return None
+    if llm is None:
+        key = settings.llm_api_key
+        if key is None or not key.get_secret_value():
+            return None
+        llm = LLM(settings)
+    return Describer(llm, concurrency=settings.describe_concurrency)
 
 
 def main() -> int:
@@ -2291,7 +2407,13 @@ def main() -> int:
     engine = create_engine(settings.database_url)
     factory = sessionmaker(bind=engine)
     try:
-        serve(settings, factory, Embedder(settings), stop)
+        serve(
+            settings,
+            factory,
+            Embedder(settings),
+            stop,
+            describer=make_describer(settings),
+        )
     except KeyboardInterrupt:
         stop.set()
     finally:

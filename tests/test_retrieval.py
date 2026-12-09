@@ -945,3 +945,34 @@ def test_side_span_limit_is_a_setting(db) -> None:
     result = _ask(db, source, "How does the timeout work?", retrieval_max_side_spans=6)
     sent = {span.chunk_id for span in result.spans}
     assert sum(item.id in sent for item in docs) == 6
+
+
+def test_a_description_close_to_the_question_brings_its_code(db) -> None:
+    source = _source(db)
+    for index in range(10):
+        _chunk(
+            db,
+            source,
+            f"pkg/other_{index}.py",
+            f"def other_{index}():\n    return {index}\n",
+            symbol_name=f"other_{index}",
+            symbol_kind="function",
+            embedding=[0.1, 0.2, 0.3, 0.8],
+        )
+    target = _chunk(
+        db,
+        source,
+        "pkg/target.py",
+        "def resolve():\n    return 1\n",
+        symbol_name="resolve",
+        symbol_kind="function",
+        embedding=FAR,
+    )
+    before = _ask(db, source, "How does the timeout work?", retrieval_max_spans=3)
+    assert target.id not in {span.chunk_id for span in before.spans}
+
+    target.description = "Decides how long a request waits before giving up."
+    target.description_embedding = QUESTION_VECTOR
+    db.flush()
+    after = _ask(db, source, "How does the timeout work?", retrieval_max_spans=3)
+    assert after.spans[0].chunk_id == target.id
