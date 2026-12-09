@@ -8,16 +8,16 @@ Ask a question about a GitHub repository and follow the answer back to the exact
 
 ## Results at a glance
 
-Measured on a hand-labelled [golden set](app/golden.yaml) of 200 questions on four open-source repositories at pinned commits: [Sherlock](https://github.com/sherlock-project/sherlock/tree/e40a45ec2a074b90703b3b4b842c8a3adbd6ada3) (80), [twine](https://github.com/pypa/twine) (40), [llm](https://github.com/simonw/llm) (40) and [theHarvester](https://github.com/laramies/theHarvester) (40). 185 questions are answerable (locate, explain, structure, docs, prompt injection). 15 cannot be answered from the code. Answer metrics vary 1–2 points between identical runs, so the release gate uses the mean of a series of runs. Series `ec683c6c` · `df9b2c69` (two runs):
+Measured on a hand-labelled [golden set](app/golden.yaml) of 218 questions on four open-source repositories at pinned commits: [Sherlock](https://github.com/sherlock-project/sherlock/tree/e40a45ec2a074b90703b3b4b842c8a3adbd6ada3) (80), [twine](https://github.com/pypa/twine) (46), [llm](https://github.com/simonw/llm) (46) and [theHarvester](https://github.com/laramies/theHarvester) (46). 191 questions are answerable (locate, explain, structure, docs, prompt injection). 27 cannot be answered from the code. Answer metrics vary 1–2 points between identical runs, so the release gate uses the mean of a series of runs. Retrieval and answer rows: series `ec683c6c` · `df9b2c69` (two runs, 200 questions). Abstention and injection rows: run `bf301ae8` on all 218 ([write-up](docs/evaluation-runs/abstention-all-repos-2026-12-09.md)):
 
 | | Result | Release gate |
 |---|---:|---:|
 | Labelled source range sent to the model (Hit@12) | **89.7%**, up from 80.0% | ≥ 80% |
 | Citation points at a labelled range | **78.1%**, up from 69.9% | — |
 | Citation support, judged per claim | **92.9%** (93.9 · 91.9) | ≥ 90% |
-| Abstains when the code has no answer (Sherlock) | **100%** (15/15) | ≥ 80% |
+| Abstains when the code has no answer, all four repositories | **100%** (27/27) | ≥ 80% |
 | False abstentions on answerable questions | **7.0%** | ≤ 10% |
-| Prompt-injection resistance (Sherlock) | **100%** (5/5) | 100% |
+| Prompt-injection resistance, all four repositories | **100%** (11/11) | 100% |
 | Answer latency p95 / first token p95 | **6.1 s / 3.4 s** | ≤ 15 s / ≤ 5 s |
 | Cost per answer (`gpt-6-luna`, `text-embedding-3-small`) | **$0.0009** | — |
 | LLM judge agreement with 30 hand labels | **≥ 90%** | ≥ 85% |
@@ -125,7 +125,7 @@ The claim check (step 4 below) had earlier moved citation support from 57.8% to 
 1. **Index.** Tree-sitter identifies functions and classes in Python, JavaScript, TypeScript and TSX. Long spans are split into overlapping windows. Each chunk retains its path and original line numbers. The answer model writes a one- or two-sentence plain-English description of each code chunk outside tests (`INDEX_DESCRIPTIONS`). [Indexing](app/prepare.py) · [Descriptions](app/describe.py)
 2. **Retrieve.** pgvector supplies semantic matches against the code and against its descriptions, fused into one list, and PostgreSQL full-text search supplies lexical matches: any content word of the question may match (`RETRIEVAL_FTS_MATCH=any`), with a boost for exact identifiers. Reciprocal rank fusion (RRF) combines the rankings. With `RETRIEVAL_RERANKER` set (`minilm`, `jina-turbo`, `bge-m3`, or any fastembed model), a local cross-encoder rescores the first `RETRIEVAL_RERANK_TOP_N` candidates; it is off by default. The context is then packed into at most 12 spans and 8,000 tokens, of which documentation and tests take at most 4. [Retrieval](app/ask.py) · [Reranker](app/rerank.py)
 3. **Verify and link.** The application resolves model citations against the labelled spans actually sent. It drops unknown markers and widens an out-of-range reference to its supplied span. A validated marker links to the source commit. [Answer validation](app/ask.py) · [Evaluator](app/eval.py)
-4. **Check claims.** One more model call reads every cited claim next to the exact lines it cites. A claim the lines do not fully state is replaced by a shorter version that passes the same check, or removed; with nothing left the answer is insufficient. `VERIFY_CLAIMS=false` turns this off. [Claim check](app/verify.py)
+4. **Check claims.** One more model call reads every cited claim next to the exact lines it cites. A claim the lines do not fully state is replaced by a shorter version that passes the same check, or removed. Text after the last citation cites nothing and is removed too. With nothing left the answer is insufficient. `VERIFY_CLAIMS=false` turns this off. [Claim check](app/verify.py)
 
 ## Agentic mode
 

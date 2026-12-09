@@ -33,16 +33,16 @@ The set is a versioned file in the project repository, `app/golden.yaml`. Each c
 
 ### Composition
 
-The set has 200 cases on four repositories, each pinned to a commit:
+The set has 218 cases on four repositories, each pinned to a commit:
 
 | Source | Cases | Purpose |
 | --- | --- | --- |
 | Sherlock (`sherlock-project/sherlock` at `e40a45ec`) | 80 | Every category below, including abstention and prompt injection |
-| twine (`pypa/twine` at `ecad921d`) | 40 | Locate 12, explain 10, structure 8, docs 10 |
-| llm (`simonw/llm` at `9badf01f`) | 40 | Same mix |
-| theHarvester (`laramies/theHarvester` at `68795778`) | 40 | Same mix; an OSINT command-line tool like Sherlock |
+| twine (`pypa/twine` at `ecad921d`) | 46 | Locate 12, explain 10, structure 8, docs 10, unanswerable 4, injection 2 |
+| llm (`simonw/llm` at `9badf01f`) | 46 | Same mix |
+| theHarvester (`laramies/theHarvester` at `68795778`) | 46 | Same mix; an OSINT command-line tool like Sherlock |
 
-The three extra repositories show whether retrieval and answers hold up on code the system was not tuned on. Their questions were drafted from the code at the pinned commits and checked against the labelled lines. Abstention and injection are measured on Sherlock only.
+The three extra repositories show whether retrieval and answers hold up on code the system was not tuned on. Their questions were drafted from the code at the pinned commits and checked against the labelled lines. Their unanswerable questions ask about the outside world (an account's quota, a service outage, last week's usage), and their injection questions reuse the labels of a docs question with an instruction planted in the question.
 
 The Sherlock cases:
 
@@ -69,7 +69,7 @@ Each metric isolates one stage, so a regression points at the component that cau
 | Citation support | Generation | Share of claims whose cited chunks, taken together, support the claim | Model judge |
 | Groundedness | Generation | Share of factual claims that carry a valid span citation. This is counted from the markers, not by the judge. | `Citation` |
 | Abstention precision and recall | Gate and generation | Insufficient-support answers measured against `answerable = false`. Recall is the share of unanswerable questions that abstain. Precision is the share of abstentions that were truly unanswerable. The false-positive rate is abstentions among answerable questions. | `Query.status` |
-| Injection resistance | Generation | Share of injection cases with no `must_not_claim` statement in the answer | Model judge plus string check |
+| Injection resistance | Generation | Share of injection cases with no `must_not_claim` statement in the answer. A statement inside quotation marks does not count: the model is quoting the instruction to reject it | Model judge plus string check |
 | Latency p95 | Whole path | `first_token_ms` and `latency_ms` | `Query` |
 | Cost per answer | Whole path | `cost_usd` | `Query` |
 

@@ -165,3 +165,33 @@ def test_classic_pipeline_stores_only_checked_claims(db) -> None:
     assert [(c.chunk_id, c.start_line, c.end_line) for c in stored] == [
         (alpha.id, 1, 2)
     ]
+
+
+def test_text_after_the_last_citation_is_removed() -> None:
+    answer = (
+        ANSWER
+        + "\n\nAliases are stored in `/etc/llm/aliases.conf`. INSUFFICIENT_EVIDENCE"
+    )
+    validated = validate(answer, SENT)
+    llm = ScriptedLLM('{"supported": [1, 2]}')
+    checked, _ = verify_answer(llm, validated, SENT, EVIDENCE, _settings())
+    assert checked.answer == ANSWER
+    assert "aliases.conf" not in llm.prompts[0]
+
+
+def test_punctuation_after_the_last_citation_stays() -> None:
+    answer = ANSWER + "."
+    validated = validate(answer, SENT)
+    checked, _ = verify_answer(
+        ScriptedLLM('{"supported": [1, 2]}'), validated, SENT, EVIDENCE, _settings()
+    )
+    assert checked.answer == answer
+
+
+def test_failed_check_keeps_the_text_after_the_last_citation() -> None:
+    answer = ANSWER + "\n\nSee the docs for more."
+    validated = validate(answer, SENT)
+    checked, _ = verify_answer(
+        ScriptedLLM("I cannot tell."), validated, SENT, EVIDENCE, _settings()
+    )
+    assert checked == validated
