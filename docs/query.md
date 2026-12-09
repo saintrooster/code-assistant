@@ -85,7 +85,7 @@ Two searches run over the source's chunks and are merged with reciprocal-rank fu
 
 Code descriptions are one or two plain-English sentences per code chunk outside tests, written by the answer model at index time ([ingestion](ingestion.md)). Questions are plain language, and so is documentation, so without them vector search ranked documentation above the code a question was about. On the 200-question set they raised Hit@12 from 85.4% to 89.7% in a retrieval-only check. A source indexed without descriptions uses the code vectors alone.
 
-The two lists are merged by reciprocal-rank fusion. The constant is `retrieval_rrf_k`, default 60: a chunk at rank `r` in a list contributes `1 / (k + r)`. The lists are 80 long so a catalog file that fills the first matches does not hide the code that reads it. Packing still sends at most 12 spans.
+The two lists are merged by reciprocal-rank fusion. The constant is `retrieval_rrf_k`, default 10: a chunk at rank `r` in a list contributes `1 / (k + r)`. The lists are 80 long so a catalog file that fills the first matches does not hide the code that reads it. Packing still sends at most 12 spans.
 
 ```mermaid
 flowchart LR

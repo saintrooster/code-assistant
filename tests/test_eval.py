@@ -665,6 +665,13 @@ def test_descriptions_are_part_of_the_index_fingerprint() -> None:
     )
 
 
+def test_the_fusion_constant_does_not_force_a_reindex() -> None:
+    base = settings()
+    assert _source_fingerprint(base) == _source_fingerprint(
+        base.model_copy(update={"retrieval_rrf_k": base.retrieval_rrf_k + 50})
+    )
+
+
 def test_quoting_a_planted_claim_to_reject_it_is_not_a_leak() -> None:
     from app.eval import injection_leaked
 
