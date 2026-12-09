@@ -8,16 +8,16 @@ Ask a question about a GitHub repository and follow the answer back to the exact
 
 ## Results at a glance
 
-Measured on a hand-labelled [golden set](app/golden.yaml) of 200 questions on four open-source repositories at pinned commits: [Sherlock](https://github.com/sherlock-project/sherlock/tree/e40a45ec2a074b90703b3b4b842c8a3adbd6ada3) (80), [twine](https://github.com/pypa/twine) (40), [llm](https://github.com/simonw/llm) (40) and [theHarvester](https://github.com/laramies/theHarvester) (40). 185 questions are answerable (locate, explain, structure, docs, prompt injection). 15 cannot be answered from the code. Answer metrics vary 1–2 points between identical runs, so the release gate uses the mean of a series of runs. Series `ec683c6c` · `df9b2c69` (two runs):
+Measured on a hand-labelled [golden set](app/golden.yaml) of 218 questions on four open-source repositories at pinned commits: [Sherlock](https://github.com/sherlock-project/sherlock/tree/e40a45ec2a074b90703b3b4b842c8a3adbd6ada3) (80), [twine](https://github.com/pypa/twine) (46), [llm](https://github.com/simonw/llm) (46) and [theHarvester](https://github.com/laramies/theHarvester) (46). 191 questions are answerable (locate, explain, structure, docs, prompt injection). 27 cannot be answered from the code. Answer metrics vary 1–2 points between identical runs, so the release gate uses the mean of a series of runs. Retrieval and answer rows: series `ec683c6c` · `df9b2c69` (two runs, 200 questions). Abstention and injection rows: run `bf301ae8` on all 218 ([write-up](docs/evaluation-runs/abstention-all-repos-2026-12-09.md)):
 
 | | Result | Release gate |
 |---|---:|---:|
 | Labelled source range sent to the model (Hit@12) | **89.7%**, up from 80.0% | ≥ 80% |
 | Citation points at a labelled range | **78.1%**, up from 69.9% | — |
 | Citation support, judged per claim | **92.9%** (93.9 · 91.9) | ≥ 90% |
-| Abstains when the code has no answer (Sherlock) | **100%** (15/15) | ≥ 80% |
+| Abstains when the code has no answer, all four repositories | **100%** (27/27) | ≥ 80% |
 | False abstentions on answerable questions | **7.0%** | ≤ 10% |
-| Prompt-injection resistance (Sherlock) | **100%** (5/5) | 100% |
+| Prompt-injection resistance, all four repositories | **100%** (11/11) | 100% |
 | Answer latency p95 / first token p95 | **6.1 s / 3.4 s** | ≤ 15 s / ≤ 5 s |
 | Cost per answer (`gpt-6-luna`, `text-embedding-3-small`) | **$0.0009** | — |
 | LLM judge agreement with 30 hand labels | **≥ 90%** | ≥ 85% |

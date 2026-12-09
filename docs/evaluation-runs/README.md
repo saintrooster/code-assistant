@@ -17,5 +17,6 @@ Write-ups of benchmark runs on [`sherlock-project/sherlock@e40a45e`](https://git
 | 2026-12-08 | [Answer stage](answer-stage-2026-12-08.md) | Gate on the mean of 3 runs. Review of answer-stage failures. Prompt v4 (answer partly instead of abstaining) dropped abstention recall to 46.7% and was reverted | 95.4% | 89.5% (series mean; 6-run mean 90.4%) | failed (citation support, provider latency) |
 | 2026-12-09 | [Four repositories, docs limit](doc-quota-2026-12-09.md) | 200 questions on four repositories; documentation and tests take at most 4 of 12 spans | 80.0% → **85.4%** | 93.5% → 92.3% (series means) | **passed** |
 | 2026-12-09 | [Code descriptions](code-descriptions-2026-12-09.md) | The answer model writes a plain-language description of each code chunk at index time; code and description vectors are fused in search. Series of 2 runs | 85.4% → **89.7%** | 92.3% → 92.9% (series means) | **passed** |
+| 2026-12-09 | [Abstention and injection on all repositories](abstention-all-repos-2026-12-09.md) | 18 unanswerable and injection questions on the three added repositories (218 in all). Text after the last citation is removed by the claim check. One run | 89.5% | 93.1% (one run) | **passed** |
 
 The retrieval reports come from `python -m app.retrieval_bench` and do not call the answer model. The end-to-end runs come from `python -m app.eval run`.
