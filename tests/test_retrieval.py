@@ -976,3 +976,22 @@ def test_a_description_close_to_the_question_brings_its_code(db) -> None:
     db.flush()
     after = _ask(db, source, "How does the timeout work?", retrieval_max_spans=3)
     assert after.spans[0].chunk_id == target.id
+
+
+def test_a_top_hit_in_one_search_outranks_middling_hits_in_both() -> None:
+    """A chunk third in vector search and absent from full-text search ranks
+    above one that is 40th in vector search and 8th in full-text search."""
+    from app.ask import _Hit, _merge
+
+    def chunk(name: str) -> CodeChunk:
+        return CodeChunk(id=uuid.uuid4(), path=f"{name}.py", ordinal=0)
+
+    precise = _Hit(chunk=chunk("precise"), semantic_rank=3)
+    middling = chunk("middling")
+    ordered = _merge(
+        [precise, _Hit(chunk=middling, semantic_rank=40)],
+        [_Hit(chunk=middling, lexical_rank=8)],
+        [],
+        Settings().retrieval_rrf_k,
+    )
+    assert [hit.chunk.path for hit in ordered] == ["precise.py", "middling.py"]

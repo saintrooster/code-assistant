@@ -659,6 +659,7 @@ def index_fingerprint(settings: Settings) -> str:
     # force a re-index.
     for key in (
         "retrieval_fts_match",
+        "retrieval_rrf_k",
         "retrieval_max_side_spans",
         "retrieval_reranker",
         "retrieval_rerank_top_n",

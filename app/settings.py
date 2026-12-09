@@ -66,7 +66,7 @@ class Settings(BaseSettings):
 
     # Retrieval. The evidence gate stays off until a threshold is configured.
     retrieval_top_k: int = 80
-    retrieval_rrf_k: int = 60
+    retrieval_rrf_k: int = 10
     retrieval_max_spans: int = 12
     retrieval_max_tokens: int = 8_000
     # Documentation and tests together take at most this many of the spans
